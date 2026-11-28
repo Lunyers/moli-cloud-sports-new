@@ -1,35 +1,30 @@
-# 本机数据（账号/人脸照片/轨迹/高德Key，绝不入库）
-data/
-
-# 环境变量（含密钥，不入库）
-.env
-.env.example
-
-# 日志
-logs/
-*.log
-
-# Python 缓存
+﻿# 运行时产物（不入库）
 __pycache__/
 *.pyc
 *.pyo
+logs/
+data/storage/
+data/cache/
+data/exports/
+data/faces/
+data/silent/
+data/tmp/
+# 含 token / 账号的本地状态，绝不入库
+data/plan.json
+data/credentials.json
+data/session.json
+data/*.lock
+# 旧的兜底备份（改用 git 之后不再需要）
+_backup_*/
+*.bak
 
-# 打包产物
-build/
-dist/
-*.spec
-
-# 一键运行.bat 生成的本机环境与下载缓存
+# 一键运行.bat 建出来的东西（不要进版本库）
 .venv/
+python-3.11.9/
 .tmp/
-python-*/
+__pycache__/
+*.pyc
 
-# 系统文件
-.DS_Store
-Thumbs.db
-
-# 调试日志存档（含明文敏感信息，绝不入库）
-devinfo_logs/
-
-# adb（真机接管时自动下载解压到本目录）
-platform-tools/
+# 本地留的临时副本（devinfo 改名版等），不入库
+devinfo(*.py
+(备份)*

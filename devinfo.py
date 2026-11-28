@@ -25,7 +25,13 @@ PKG = "com.yunzhi.tiyu"
 PLAT_URL = "https://dl.google.com/android/repository/platform-tools-latest-windows.zip"
 LOG_ROOT = ROOT / "devinfo_logs"
 
-TOKEN_RE = re.compile(r'"token"\s*:\s*"(.*?)"')
+# token 是 UUID 形状；JSON / 请求头 / 键值对三种打印形态都收（大小写都行），
+# 别只认 `"token":"…"` —— App 也会把 token 打在请求头的 key: value 里。
+_UUID = r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
+TOKEN_RES = (
+    re.compile(r'"token"\s*:\s*"(' + _UUID + r')"'),
+    re.compile(r'\btoken["\']?\s*[:=]\s*["\']?(' + _UUID + r')', re.IGNORECASE),
+)
 # logcat -v threadtime: "MM-DD HH:MM:SS.mmm  PID  TID LEVEL TAG: msg"
 TT_RE = re.compile(r"^(\d\d-\d\d \d\d:\d\d:\d\d\.\d+)\s+(\d+)\s+(\d+)\s+[VDIWEAF]\s+snow\s*:\s?(.*)$")
 
@@ -49,13 +55,16 @@ def ask(prompt: str = "", default: str = "") -> str:
         return default
 
 
-def find_adb() -> str:
+def find_adb(interactive: bool = True) -> str:
     p = shutil.which("adb")
     if p:
         return p
     local = ROOT / "platform-tools" / "adb.exe"
     if local.is_file():
         return str(local)
+    if not interactive:
+        # 只是被 import（或被别的工具引用）时不要弹交互、更不要 sys.exit
+        return ""
     print("未检测到 adb（Android 调试桥）")
     if ask("是否现在下载安装 platform-tools（约15MB，Google官方）? (Y/N)").upper() != "Y":
         sys.exit(1)
@@ -69,7 +78,7 @@ def find_adb() -> str:
     return str(local)
 
 
-ADB = find_adb()
+ADB = find_adb(interactive=False)   # import 时不弹交互，真正跑 main() 再问
 
 
 def run(args, timeout=30):
@@ -210,16 +219,25 @@ def mode_token(pid: str):
     print(f"\033[31m未抓到 token\033[0m")
 
 
+def token_in(line: str) -> str:
+    """从一行日志里取 token（JSON / 请求头 / 键值对都认）；没有返回空串。"""
+    for pat in TOKEN_RES:
+        m = pat.search(line)
+        if m:
+            return m.group(1)
+    return ""
+
+
 def _token_scan(lines) -> bool:
     found = False
     for line in lines:
-        m = TOKEN_RE.search(line)
-        if not m:
+        token = token_in(line)
+        if not token:
             continue
         parsed = parse_tt(line)
         ts = parsed[0] if parsed else "?"
         print(C_RESET + line)
-        print(f"\033[32mtoken: {m.group(1)}\033[0m  (日志时间 {ts}){ts_age_warning(ts)}")
+        print(f"\033[32mtoken: {token}\033[0m  (日志时间 {ts}){ts_age_warning(ts)}")
         found = True
     return found
 
@@ -339,11 +357,14 @@ def mode_zip():
 
 
 def main():
+    global ADB
     if os.name == "nt":
         os.system("chcp 65001 >nul")
         for s in (sys.stdout, sys.stderr):
             if s.encoding and s.encoding.lower().replace("-", "") != "utf8":
                 s.reconfigure(encoding="utf-8", errors="replace")
+    if not ADB:
+        ADB = find_adb()        # 这时候才允许提示下载 / 退出
     _, err, code = run([ADB, "get-state"])
     if code:
         print(f"\033[31m[错误] adb 设备不可用: {(err or '未连接')}\033[0m")

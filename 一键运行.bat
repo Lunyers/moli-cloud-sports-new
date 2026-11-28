@@ -1,18 +1,40 @@
 @echo off
->nul 2>&1 chcp 65001 >nul
+rem ============================================================
+rem  ÜÔÀò ¡¤ ÔÆÔË¶¯  Ò»¼üÔËÐÐ
+rem  ×¼±¸±¾»ú Python ÐéÄâ»·¾³¡¢×°ÒÀÀµ¡¢Æô¶¯¿Í»§¶Ë¡£
+rem  ±¾½Å±¾·ÅÔÚ moli ÎÄ¼þ¼ÐÍâÃæ£¨Í¬¼¶£©£»Ëü´´½¨µÄÒ»ÇÐ¶¼ÂäÔÚ moli ÎÄ¼þ¼ÐÀï¡£
+rem  ¿ÉÑ¡²ÎÊý£ºdeps Ç¿ÖÆÖØ×°ÒÀÀµ£»nogui Ö»×°ÒÀÀµ²»Æô¶¯£¨Á½¸ö¿ÉÒÔÒ»Æð¸ø£¬Ë³ÐòËæÒâ£©
+rem
+rem  ×¢Òâ£º±¾ÎÄ¼þ±ØÐëÓÃ CRLF »»ÐÐ¡¢GBK ±àÂë±£´æ¡£
+rem        ´æ³É LF Ê± cmd.exe »á°Ñ for/if ¿é²ð´í£¬±íÏÖÎªÒ»¶Ñ"²»ÊÇÄÚ²¿»òÍâ²¿ÃüÁî"£»
+rem        ´æ³É UTF-8 ÔÙ chcp 65001 Ò²²»ÐÐ¡ª¡ªcmd ¶Á¶à×Ö½ÚÐÐ»á´íÎ»£¬°Ñ×¢ÊÍËéÆ¬µ±ÃüÁîÅÜ¡£
+rem ============================================================
 setlocal EnableExtensions
+rem ±¾ÎÄ¼þÊÇ GBK ±àÂë£ºÏÈ°Ñ¿ØÖÆÌ¨ÇÐ»Ø 936£¬·ñÔòÔÚ"UTF-8 È«ÇòÓïÑÔÖ§³Ö"µÄ»úÆ÷ÉÏ
+rem »á°Ñ GBK ×Ö½Úµ± UTF-8 ½â£¬ÖÐÎÄÈ«±ä³Éï¿½ï¿½£¨ÉõÖÁÓ°ÏìºóÐø¶ÁÈ¡£©
+for /f "tokens=2 delims=:" %%c in ('chcp') do set "CP=%%c"
+if not "%CP: =%"=="936" chcp 936 >nul 2>&1
 
-rem èŒ‰èŽ‰ Â· äº‘è¿åŠ¨ ä¸€é”®è¿è¡Œï¼šå‡†å¤‡æœ¬æœº Python è™šæ‹ŸçŽ¯å¢ƒã€è£…ä¾èµ–ã€å¯åŠ¨å®¢æˆ·ç«¯
-rem æœ¬è„šæœ¬æ”¾åœ¨ moli æ–‡ä»¶å¤¹å¤–é¢ï¼›å®ƒåˆ›å»ºçš„ä¸€åˆ‡éƒ½è½åœ¨ moli æ–‡ä»¶å¤¹é‡Œ
-rem å¯é€‰å‚æ•°ï¼šdeps å¼ºåˆ¶é‡è£…ä¾èµ–ï¼›nogui åªè£…ä¾èµ–ä¸å¯åŠ¨
+set "ARG_DEPS="
+set "ARG_NOGUI="
+for %%A in (%*) do (
+    if /i "%%~A"=="deps" set "ARG_DEPS=1"
+    if /i "%%~A"=="nogui" set "ARG_NOGUI=1"
+)
 
 set "PROJ=%~dp0moli"
 if exist "%PROJ%\moli.py" goto :have_proj
 set "PROJ=%~dp0"
-rem åŽ»æŽ‰ %~dp0 æœ«å°¾çš„åæ–œæ ï¼šç•™ç€ä¼šè®© if exist è®¤ä¸å‡º .venv é‡Œçš„æ–‡ä»¶ï¼›ç›˜æ ¹ç›®å½•ä¾‹å¤–
+rem È¥µô %~dp0 Ä©Î²µÄ·´Ð±¸Ü£ºÁô×Å»áÈÃ if exist ÈÏ²»³ö .venv ÀïµÄÎÄ¼þ£»ÅÌ¸ùÄ¿Â¼ÀýÍâ
 if not "%PROJ:~-2,1%"==":" set "PROJ=%PROJ:~0,-1%"
 :have_proj
-cd /d "%PROJ%"
+rem UNC Â·¾¶£¨\\·þÎñÆ÷\¹²Ïí£©²»ÄÜÓÃ cd /d£¬¸ÄÓÃ pushd ÁÙÊ±Ó³Éä
+if "%PROJ:~0,2%"=="\\" (
+    pushd "%PROJ%"
+) else (
+    cd /d "%PROJ%"
+)
+if not exist "%PROJ%\moli.py" goto :no_app
 
 set "PYVER=3.11.9"
 set "REQ=requirements.txt"
@@ -29,40 +51,40 @@ set "MIRROR1=https://mirrors.huaweicloud.com/python/%PYVER%/python-%PYVER%-amd64
 set "MIRROR2=https://www.python.org/ftp/python/%PYVER%/python-%PYVER%-amd64.exe"
 
 echo ============================================
-echo  èŒ‰èŽ‰ Â· äº‘è¿åŠ¨  ä¸€é”®è¿è¡Œ
+echo  ÜÔÀò ¡¤ ÔÆÔË¶¯  Ò»¼üÔËÐÐ
 echo ============================================
-echo  å·¥ä½œç›®å½•ï¼š%PROJ%
+echo  ¹¤×÷Ä¿Â¼£º%PROJ%
 echo.
 
-if not exist "%PROJ%\%APP%" (
-    echo æ²¡æ‰¾åˆ° %APP%ï¼Œè¯·æŠŠæœ¬è„šæœ¬æ”¾åœ¨ moli æ–‡ä»¶å¤¹çš„ä¸Šä¸€çº§ã€‚
-    pause
-    exit /b 1
-)
-
-if /i "%~1"=="deps" (
-    echo [æç¤º] å·²æŒ‡å®š depsï¼Œå°†é‡è£…ä¾èµ–
+if defined ARG_DEPS if exist "%READY%" (
+    echo [ÌáÊ¾] ÒÑÖ¸¶¨ deps£¬½«ÖØ×°ÒÀÀµ
     del "%READY%" >nul 2>&1
 )
 
 if exist "%READY%" goto :launch
 if not exist "%VENVPY%" goto :prepare
-echo [1/3] è™šæ‹ŸçŽ¯å¢ƒå·²å­˜åœ¨ï¼Œæ ¡éªŒä¾èµ–æ˜¯å¦å®Œæ•´â€¦
+echo [1/3] ÐéÄâ»·¾³ÒÑ´æÔÚ£¬Ð£ÑéÒÀÀµÊÇ·ñÍêÕû¡­
 "%VENVPY%" -c "import PyQt6.QtWebEngineWidgets, pydantic, gmssl, geographiclib, requests" >nul 2>&1
 if errorlevel 1 (
-    echo     ä¾èµ–æœ‰ç¼ºå¤±ï¼Œé‡æ–°å®‰è£…
+    echo     ÒÀÀµÓÐÈ±Ê§£¬ÖØÐÂ°²×°
     del "%READY%" >nul 2>&1
     goto :install
 )
 echo ok> "%READY%"
 goto :launch
 
+:no_app
+echo Ã»ÕÒµ½ moli.py£¬Çë°Ñ±¾½Å±¾·ÅÔÚ moli ÎÄ¼þ¼ÐµÄÉÏÒ»¼¶¡£
+echo µ±Ç°¹¤×÷Ä¿Â¼£º%PROJ%
+pause
+goto :bye_fail
+
 :prepare
-echo [1/3] æŸ¥æ‰¾å¯ç”¨çš„ Pythonï¼ˆéœ€è¦ 3.10 åŠä»¥ä¸Šï¼‰â€¦
+echo [1/3] ²éÕÒ¿ÉÓÃµÄ Python£¨ÐèÒª 3.10 ¼°ÒÔÉÏ£©¡­
 set "PYEXE="
 if exist "%PYHOME%\python.exe" (
     set "PYEXE=%PYHOME%\python.exe"
-    echo     ä½¿ç”¨æœ¬ç›®å½•å·²ä¸‹è½½çš„ Pythonï¼špython-%PYVER%
+    echo     Ê¹ÓÃ±¾Ä¿Â¼ÒÑÏÂÔØµÄ Python£ºpython-%PYVER%
     goto :venv
 )
 call :try py -3.13
@@ -71,58 +93,64 @@ if not defined PYEXE call :try py -3.11
 if not defined PYEXE call :try py -3
 if not defined PYEXE call :try python
 if defined PYEXE (
-    echo     æ‰¾åˆ°ï¼š%PYEXE%
+    echo     ÕÒµ½£º%PYEXE%
     goto :venv
 )
-echo     æœªæ‰¾åˆ°å¯ç”¨çš„ Pythonï¼Œå¼€å§‹ä¸‹è½½å®˜æ–¹å®‰è£…åŒ…ï¼ˆçº¦ 27MBï¼‰â€¦
+echo     Î´ÕÒµ½¿ÉÓÃµÄ Python£¬¿ªÊ¼ÏÂÔØ¹Ù·½°²×°°ü£¨Ô¼ 27MB£©¡­
 call :fetchpython
 if not defined PYEXE goto :fail_nopython
 
 :venv
-echo [2/3] åˆ›å»ºè™šæ‹ŸçŽ¯å¢ƒ .venv â€¦
-rem åªæœ‰ç¡®è®¤å®ƒæ˜¯è™šæ‹ŸçŽ¯å¢ƒæ‰æ¸…ç†ï¼Œé¿å…è·¯å¾„å¼‚å¸¸æ—¶è¯¯åˆ æºç 
+echo [2/3] ´´½¨ÐéÄâ»·¾³ .venv ¡­
+rem Ö»ÓÐÈ·ÈÏËüÊÇÐéÄâ»·¾³²ÅÇåÀí£¬±ÜÃâÂ·¾¶Òì³£Ê±ÎóÉ¾Ô´Âë
 if not exist "%VENV%" goto :venv_make
 if /i "%VENV%"=="%PROJ%" goto :venv_suspicious
-if not exist "%VENV%\pyvenv.cfg" goto :venv_suspicious
-echo     å…ˆæ¸…æŽ‰æ—§çš„è™šæ‹ŸçŽ¯å¢ƒ
+if exist "%VENV%\pyvenv.cfg" goto :venv_clean
+rem Ã»ÓÐ pyvenv.cfg£ºÉÏ´Î´´½¨ÖÐÍ¾±»´ò¶ÏµÄÑù×Ó¡£Ö»ÒªÀïÃæÖ»ÓÐÐéÄâ»·¾³¸ÃÓÐµÄ¶«Î÷¾ÍÇåÀí
+if exist "%VENV%\Scripts" goto :venv_clean
+if exist "%VENV%\Lib" goto :venv_clean
+goto :venv_suspicious
+
+:venv_clean
+echo     ÏÈÇåµô¾ÉµÄÐéÄâ»·¾³
 rmdir /s /q "%VENV%"
 goto :venv_make
 
 :venv_suspicious
-echo     .venv ç›®å½•å­˜åœ¨ä½†çœ‹èµ·æ¥ä¸æ˜¯è™šæ‹ŸçŽ¯å¢ƒï¼Œä¸ºå®‰å…¨èµ·è§ä¸æ¸…ç†å®ƒã€‚
-echo     è¯·è‡ªå·±ç¡®è®¤ %VENV% ä¹‹åŽåˆ é™¤å†é‡è¯•ã€‚
+echo     .venv Ä¿Â¼´æÔÚµ«¿´ÆðÀ´²»ÊÇÐéÄâ»·¾³£¬Îª°²È«Æð¼û²»ÇåÀíËü¡£
+echo     Çë×Ô¼ºÈ·ÈÏ %VENV% Ö®ºóÉ¾³ýÔÙÖØÊÔ¡£
 pause
-exit /b 1
+goto :bye_fail
 
 :venv_make
 "%PYEXE%" -m venv "%VENV%"
 if not exist "%VENVPY%" (
-    echo     è™šæ‹ŸçŽ¯å¢ƒåˆ›å»ºå¤±è´¥ï¼šè¯·ç¡®è®¤ä¸Šé¢çš„ Python å¯ç”¨
+    echo     ÐéÄâ»·¾³´´½¨Ê§°Ü£ºÇëÈ·ÈÏÉÏÃæµÄ Python ¿ÉÓÃ
     pause
-    exit /b 1
+    goto :bye_fail
 )
 call :installdeps
 if errorlevel 1 goto :end_fail
 
 :launch
-if /i "%~1"=="nogui" goto :end_ok
-echo [3/3] å¯åŠ¨å®¢æˆ·ç«¯â€¦
+if defined ARG_NOGUI goto :end_ok
+echo [3/3] Æô¶¯¿Í»§¶Ë¡­
 echo.
 set "PYTHONUTF8=1"
 "%VENVPY%" "%APP%"
 set "RC=%ERRORLEVEL%"
 if not "%RC%"=="0" (
     echo.
-    echo å®¢æˆ·ç«¯å¼‚å¸¸é€€å‡ºï¼ˆè¿”å›žç  %RC%ï¼‰ï¼Œå®Œæ•´æ—¥å¿—è§ moli\logs\app.log
+    echo ¿Í»§¶ËÒì³£ÍË³ö£¨·µ»ØÂë %RC%£©£¬ÍêÕûÈÕÖ¾¼û moli\logs\app.log
     pause
 )
 goto :end_ok
 
-rem ---------- å­è¿‡ç¨‹ ----------
+rem ---------- ×Ó¹ý³Ì ----------
 
 :try
-rem æŽ¢æµ‹å®šä½ç¬¦æ˜¯å¦æŒ‡å‘ 3.10+ çš„ Pythonï¼›conda ç‰ˆä¼šè·³è¿‡
-rem ï¼ˆconda çš„ Python å»ºå‡ºçš„ venv é‡Œ PyQt6 å¸¸å› ç¼º Library\bin çš„ MSVC è¿è¡Œåº“è€ŒåŠ è½½å¤±è´¥ï¼‰
+rem Ì½²â¶¨Î»·ûÊÇ·ñÖ¸Ïò 3.10+ µÄ Python£»conda °æ»áÌø¹ý
+rem £¨conda µÄ Python ½¨³öµÄ venv Àï PyQt6 ³£ÒòÈ± Library\bin µÄ MSVC ÔËÐÐ¿â¶ø¼ÓÔØÊ§°Ü£©
 %* -c "import sys;sys.exit(0 if sys.version_info[:2]>=(3,10) and 'conda' not in sys.version.lower() and 'conda' not in sys.prefix.lower() else 1)" >nul 2>&1
 if errorlevel 1 exit /b 1
 for /f "delims=" %%P in ('%* -c "import sys;print(sys.executable)" 2^>nul') do set "PYEXE=%%P"
@@ -134,24 +162,25 @@ if errorlevel 1 goto :end_fail
 goto :launch
 
 :installdeps
-echo [2/3] å®‰è£…ä¾èµ–ï¼ˆä¾æ¬¡å°è¯•æ¸…åŽ / é˜¿é‡Œ / å®˜æ–¹æºï¼‰â€¦
+echo [2/3] °²×°ÒÀÀµ£¨ÒÀ´Î³¢ÊÔÇå»ª / °¢Àï / ¹Ù·½Ô´£©¡­
 "%VENVPY%" -m pip install --disable-pip-version-check --upgrade --no-warn-script-location pip -i %IDX1% >nul 2>&1
 if errorlevel 1 "%VENVPY%" -m pip install --disable-pip-version-check --upgrade --no-warn-script-location pip -i %IDX2% >nul 2>&1
 for %%I in (%IDX1% %IDX2% %IDX3%) do (
-    echo     æ­£åœ¨ä½¿ç”¨ %%I
+    echo     ÕýÔÚÊ¹ÓÃ %%I
     "%VENVPY%" -m pip install --disable-pip-version-check --no-warn-script-location -i %%I -r "%REQ%"
     if not errorlevel 1 goto :verify
-    echo     è¿™ä¸ªæºæ²¡æˆåŠŸï¼Œæ¢ä¸‹ä¸€ä¸ªâ€¦
+    echo     Õâ¸öÔ´Ã»³É¹¦£¬»»ÏÂÒ»¸ö¡­
 )
-echo     æ‰€æœ‰æºéƒ½å¤±è´¥äº†ï¼Œè¯·æ£€æŸ¥ç½‘ç»œæˆ–ç¨åŽé‡è¯•
+echo     ËùÓÐÔ´¶¼Ê§°ÜÁË£¬Çë¼ì²éÍøÂç»òÉÔºóÖØÊÔ
 exit /b 1
 
 :verify
-echo     ä¾èµ–è£…å¥½äº†ï¼Œæ ¡éªŒèƒ½å¦çœŸæ­£åŠ è½½â€¦
+echo     ÒÀÀµ×°ºÃÁË£¬Ð£ÑéÄÜ·ñÕæÕý¼ÓÔØ¡­
 "%VENVPY%" -c "import PyQt6.QtWebEngineWidgets, pydantic, gmssl, geographiclib, requests" >nul 2>&1
 if errorlevel 1 (
-    echo     åŠ è½½å¤±è´¥ã€‚è‹¥è¿™ä¸ª Python æ¥è‡ª Anaconda/Minicondaï¼Œåˆ æŽ‰ moli\.venv é‡è¯•å³å¯ï¼Œ
-    echo     æœ¬è„šæœ¬ä¼šæ”¹ç”¨å®˜ç½‘ Python æˆ–è‡ªåŠ¨ä¸‹è½½åˆ° moli ç›®å½•å†…ã€‚
+    echo     ¼ÓÔØÊ§°Ü¡£ÈôÕâ¸ö Python À´×Ô Anaconda/Miniconda£¬É¾µô moli\.venv ÖØÊÔ¼´¿É£¬
+    echo     ±¾½Å±¾»á¸ÄÓÃ¹ÙÍø Python »ò×Ô¶¯ÏÂÔØµ½ moli Ä¿Â¼ÄÚ¡£
+    del "%READY%" >nul 2>&1
     exit /b 1
 )
 echo ok> "%READY%"
@@ -163,11 +192,11 @@ set "SETUP=%WORK%\python-%PYVER%-amd64.exe"
 call :download "%MIRROR1%" "%SETUP%"
 if not exist "%SETUP%" call :download "%MIRROR2%" "%SETUP%"
 if not exist "%SETUP%" (
-    echo     ä¸‹è½½å¤±è´¥ï¼šè¯·æ‰‹åŠ¨å®‰è£… Python %PYVER%ï¼ˆå‹¾é€‰ Add python.exe to PATHï¼‰åŽé‡æ–°åŒå‡»æœ¬è„šæœ¬
+    echo     ÏÂÔØÊ§°Ü£ºÇëÊÖ¶¯°²×° Python %PYVER%£¨¹´Ñ¡ Add python.exe to PATH£©ºóÖØÐÂË«»÷±¾½Å±¾
     exit /b 1
 )
-echo     é™é»˜å®‰è£…åˆ° moli\python-%PYVER%
-echo     ï¼ˆåªè£…åœ¨è¿™é‡Œï¼Œä¸å†™ PATHã€ä¸æ³¨å†Œ py å¯åŠ¨å™¨ã€ä¸å½±å“ç³»ç»Ÿé‡Œçš„ Pythonï¼‰
+echo     ¾²Ä¬°²×°µ½ moli\python-%PYVER%
+echo     £¨Ö»×°ÔÚÕâÀï£¬²»Ð´ PATH¡¢²»×¢²á py Æô¶¯Æ÷¡¢²»Ó°ÏìÏµÍ³ÀïµÄ Python£©
 start /wait "" "%SETUP%" /quiet InstallAllUsers=0 PrependPath=0 Include_launcher=0 Include_test=0 Include_doc=0 Include_dev=0 AssociateFiles=0 Shortcuts=0 TargetDir="%PYHOME%"
 del "%SETUP%" >nul 2>&1
 if exist "%PYHOME%\python.exe" (
@@ -177,32 +206,45 @@ if exist "%PYHOME%\python.exe" (
 exit /b 1
 
 :download
-rem %~1 ä¸‹è½½åœ°å€  %~2 ä¿å­˜è·¯å¾„
+rem %~1 ÏÂÔØµØÖ·  %~2 ±£´æÂ·¾¶£»curl ¡ú bitsadmin ¡ú PowerShell ÒÀ´ÎÊÔ
 if exist "%~2" del "%~2" >nul 2>&1
 where curl >nul 2>&1
 if not errorlevel 1 (
     curl -L --fail --retry 2 --connect-timeout 15 -o "%~2" "%~1" >nul 2>&1
     if exist "%~2" exit /b 0
 )
-bitsadmin /transfer moli /priority foreground "%~1" "%~2" >nul 2>&1
+where bitsadmin >nul 2>&1
+if not errorlevel 1 (
+    bitsadmin /transfer moli /priority foreground "%~1" "%~2" >nul 2>&1
+    if exist "%~2" exit /b 0
+)
+rem Win11 24H2 Æð bitsadmin ÒÑ±»ÒÆ³ý£¬¶µµ×ÓÃ PowerShell
+powershell -NoProfile -ExecutionPolicy Bypass -Command "try{Invoke-WebRequest -UseBasicParsing -Uri '%~1' -OutFile '%~2'}catch{exit 1}" >nul 2>&1
 if exist "%~2" exit /b 0
 exit /b 1
 
 :fail_nopython
 echo.
-echo æ²¡æœ‰å¯ç”¨çš„ Pythonï¼Œè‡ªåŠ¨ä¸‹è½½ä¹Ÿæ²¡æˆåŠŸã€‚
-echo è¯·äºŒé€‰ä¸€åŽé‡æ–°åŒå‡»ï¼š
-echo   1^) è‡ªè¡Œå®‰è£… Python %PYVER%ï¼Œå®‰è£…æ—¶å‹¾é€‰ "Add python.exe to PATH"
-echo   2^) æŠŠ python-%PYVER%-amd64.exe è£…åˆ° moli\python-%PYVER% æ–‡ä»¶å¤¹é‡Œ
+echo Ã»ÓÐ¿ÉÓÃµÄ Python£¬×Ô¶¯ÏÂÔØÒ²Ã»³É¹¦¡£
+echo Çë¶þÑ¡Ò»ºóÖØÐÂË«»÷£º
+echo   1^) ×ÔÐÐ°²×° Python %PYVER%£¬°²×°Ê±¹´Ñ¡ "Add python.exe to PATH"
+echo   2^) °Ñ python-%PYVER%-amd64.exe ×°µ½ moli\python-%PYVER% ÎÄ¼þ¼ÐÀï
 pause
 goto :end_fail
 
 :end_fail
 echo.
-echo çŽ¯å¢ƒæ²¡å‡†å¤‡å¥½ï¼Œæœ¬æ¬¡æœªå¯åŠ¨å®¢æˆ·ç«¯ã€‚
+echo »·¾³Ã»×¼±¸ºÃ£¬±¾´ÎÎ´Æô¶¯¿Í»§¶Ë¡£
 pause
-exit /b 1
+goto :bye_fail
 
 :end_ok
+goto :bye_ok
+
+:bye_ok
 endlocal
 exit /b 0
+
+:bye_fail
+endlocal
+exit /b 1

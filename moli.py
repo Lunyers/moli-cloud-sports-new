@@ -38,6 +38,7 @@ new QWebChannel(qt.webChannelTransport, function(channel){
     };
   });
   window.pywebview.openUrl = function(url){ api.open_url(String(url || '')); };
+  window.pywebview.openPath = function(path){ api.open_path(String(path || '')); };
   window.pywebview.copyText = function(text){ api.copy_text(String(text || '')); };
   document.dispatchEvent(new Event('pywebviewready'));
 });
@@ -72,6 +73,7 @@ class _Task(QRunnable):
 class Api(QObject):
     js_ready = pyqtSignal(str)
     open_url_requested = pyqtSignal(str)
+    open_path_requested = pyqtSignal(str)
     copy_text_requested = pyqtSignal(str)
 
     def __init__(self, page: QWebEnginePage, bridge: Bridge):
@@ -80,6 +82,7 @@ class Api(QObject):
         self._bridge = bridge
         self.js_ready.connect(self._run_js)  # 跨线程 → 自动排队到 GUI 线程
         self.open_url_requested.connect(self._open_url)
+        self.open_path_requested.connect(self._open_path)
         self.copy_text_requested.connect(self._copy_text)
 
     @pyqtSlot(str, int, str)
@@ -95,12 +98,24 @@ class Api(QObject):
         self.open_url_requested.emit(url)
 
     @pyqtSlot(str)
+    def open_path(self, path: str):
+        self.open_path_requested.emit(path)
+
+    @pyqtSlot(str)
     def copy_text(self, text: str):
         self.copy_text_requested.emit(text)
 
     def _open_url(self, url: str):
         if url.startswith(("http://", "https://")):
             QDesktopServices.openUrl(QUrl(url))
+
+    def _open_path(self, path: str):
+        """在资源管理器里定位到某个本机目录（给"打开日志目录/导出目录"用）。"""
+        target = Path(path).expanduser()
+        if target.is_file():
+            target = target.parent
+        if target.is_dir():
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(target)))
 
     def _copy_text(self, text: str):
         QApplication.clipboard().setText(text)
@@ -122,6 +137,11 @@ class Api(QObject):
 
 
 def main() -> None:
+    # --silent：静默模式（后台跑计划任务，不显示窗口、不加载界面）
+    if "--silent" in sys.argv or "--headless" in sys.argv:
+        import silent
+        raise SystemExit(silent.run_headless())
+
     app = QApplication(sys.argv)
     app.setApplicationName("茉莉运动")
 

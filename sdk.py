@@ -57,6 +57,8 @@ with _silent_import():
     import services
     import upstream
 
+import exporter
+
 AppError = services.AppError
 LoginRequest = services.LoginRequest
 YunRunRequest = services.YunRunRequest
@@ -143,11 +145,16 @@ class Client:
     async def run(self, distance: int, ra_name: str = "", fast: bool = False,
                   face_jpg: str | pathlib.Path | None = None,
                   pace: Sequence[float] | None = None,
-                  cadence: Sequence[float] | None = None) -> dict:
+                  cadence: Sequence[float] | None = None,
+                  stride: Sequence[float] | None = None,
+                  style: dict | None = None) -> dict:
         """提交一次跑步。fast=True 同步跑完，否则返回 {"task_id": ...} 需再 wait()。
 
         face_jpg 给了就全程用那一张；不给时若跑区需要刷脸，会自动用本机 data/faces
         里的照片，每个抽查点各随机取一张（与界面行为一致）。
+
+        pace/cadence/stride 不给就用「设置 → 跑步参数」里存的那份（data/run_style.json）；
+        style 是拟真风格（掉速/浮动/圈间路径差异），字段见 track_gen.DEFAULT_STYLE。
         """
         named = [a for a in self.run_areas if a]
         req = YunRunRequest(
@@ -158,6 +165,8 @@ class Client:
             face_base64=_read_jpg_base64(face_jpg) if face_jpg else None,
             pace_range_min_per_km=tuple(pace) if pace else None,
             cadence_range_spm=tuple(cadence) if cadence else None,
+            stride_range_m=tuple(stride) if stride else None,
+            style=dict(style) if style else None,
         )
         return await services.api_yun_run(req)
 
@@ -199,6 +208,15 @@ class Client:
             school_code=self.school_code, ra_name=ra_name,
             track=[list(p) for p in points],
         ))
+
+    async def export_records(self, kind: str = "csv",
+                             out_dir: str | pathlib.Path | None = None) -> dict:
+        """把本学期记录导出到本机（默认 data/exports），返回 {path, rows, summary}。"""
+        return exporter.export(
+            await self.records(), kind=kind,
+            out_dir=pathlib.Path(out_dir) if out_dir else None,
+            school_code=self.school_code, user=self.user,
+        )
 
 
 def _read_jpg_base64(path: str | pathlib.Path) -> str:

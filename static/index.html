@@ -14,6 +14,7 @@
   --ok:#1f7a4d;--err:#c04327;
 }
 *{box-sizing:border-box}
+[hidden]{display:none!important}
 html,body{margin:0;padding:0}
 body{
   min-height:100vh;display:grid;place-items:center;padding:40px 20px;
@@ -109,6 +110,21 @@ select[hidden]{display:none!important}
 .m-btn.sm{width:auto;padding:9px 16px;font-size:12.5px;border-radius:11px;box-shadow:none}
 .m-err{min-height:18px;font-size:12px;color:var(--err);margin:8px 0 0;text-align:left}
 .v-login .foot-note{margin-top:14px;font-size:10.5px;color:var(--muted);line-height:1.7}
+
+/* ── 登录页：自定义设备 ID ── */
+.uuid-toggle{padding:0 0 10px;font-size:11.5px;color:var(--muted)}
+.uuid-toggle:hover{color:var(--jade2)}
+.uuid-toggle.set{color:var(--jade2)}
+.uuid-row{gap:7px}
+.uuid-top{display:flex;align-items:center;justify-content:space-between;gap:8px;font:700 10.5px "Segoe UI",sans-serif;letter-spacing:.05em;text-transform:uppercase;color:var(--muted)}
+.uuid-top .lnk{text-transform:none;letter-spacing:0;font-size:11px;margin:0}
+#in-uuid{font:600 12px "Cascadia Code",Consolas,monospace;letter-spacing:.02em;outline:0}
+#in-uuid:focus{outline:0;border-color:var(--jade2);box-shadow:0 0 0 3px rgba(40,96,79,.12)}
+body.dark #in-uuid:focus{box-shadow:0 0 0 3px rgba(99,184,146,.16)}
+.uuid-hint{font-size:10.5px;line-height:1.6;color:var(--muted)}
+.uuid-hint.err{color:var(--err)}
+.uuid-hint.ok{color:var(--jade2)}
+body.dark .uuid-toggle{border-color:var(--line)}
 
 /* ── 同设备登录（真机接管） ── */
 .tk-btn{width:100%;margin-top:10px;background:transparent;border:1.5px solid var(--line);border-radius:14px;padding:11px;font:600 13px "Segoe UI",sans-serif;color:var(--muted);cursor:pointer;transition:border-color .15s,color .15s}
@@ -236,6 +252,68 @@ select[hidden]{display:none!important}
 .set-hint{font-size:11.5px;line-height:1.7;color:var(--muted);background:var(--bg2);border-radius:10px;padding:9px 12px;margin-bottom:10px}
 .set-hint.warn{color:#8a6414;background:#fbf3df}
 .set-hint.err{color:var(--err);background:#fdeee9}
+.set-info.err{color:var(--err)}
+body.dark .set-info.err{color:#ff9f8b}
+
+/* ── 静默模式（开机自启 + 后台无窗口 + 随时停止） ── */
+async function refreshSilent(){
+  const box=$('silent-state'); if(!box)return;
+  try{
+    const s=await call('silent_status',{});
+    $('plan-silent').checked=!!s.autostart;
+    if(s.running){
+      box.textContent='静默进程运行中（pid '+s.pid+'）'+(s.autostart?' · 已设开机自启':'')
+        +(s.has_session?'':' · ⚠ 计划里还没有登录态');
+    }else{
+      box.textContent='静默进程未运行'+(s.autostart?' · 已设开机自启（下次开机会自动拉起）':'')
+        +(s.has_session?'':' · 计划里还没有登录态');
+    }
+  }catch(e){box.textContent='静默状态读取失败：'+e.message;}
+}
+if($('plan-silent')){
+  $('plan-silent').addEventListener('change',async ev=>{
+    const want=ev.target.checked;
+    ev.target.disabled=true;
+    try{
+      const r=await call('silent_set',{enabled:want});
+      if(r&&r.error) throw Error(r.error);
+    }catch(e){$('silent-state').textContent='切换失败：'+e.message;}
+    ev.target.disabled=false;
+    refreshSilent();
+  });
+  $('btn-silent-stop').addEventListener('click',async()=>{
+    // 停止 = 停掉进程 + 取消开机自启（否则下次开机又会被拉起来）
+    try{
+      const r=await call('silent_set',{enabled:false});
+      $('silent-state').textContent=(r&&r.message)||'已停止（并取消开机自启）';
+    }catch(e){$('silent-state').textContent='停止失败：'+e.message;}
+    refreshSilent();
+  });
+  $('btn-silent-refresh').addEventListener('click',refreshSilent);
+}
+
+/* ── 本机凭据（DPAPI 加密，供计划任务自动重登） ── */
+async function refreshCredentials(){
+  const box=$('cred-state'); if(!box)return;
+  try{
+    const c=await call('credentials_status',{});
+    if(c&&c.usable){
+      box.textContent='已保存 '+c.user+' 的密码（'+(c.saved_at||'')+'，本机 DPAPI 加密）'
+        +'，计划任务登录失效时会用它自动重登。';
+    }else if(c&&c.saved){
+      box.textContent=c.message||'本机存了凭据，但当前 Windows 用户解不开。';
+    }else{
+      box.textContent='本机没有保存密码：计划任务遇到登录失效只能跳过。登录时勾「记住密码」即可。';
+    }
+  }catch(e){box.textContent='凭据状态读取失败：'+e.message;}
+}
+if($('btn-cred-refresh')){
+  $('btn-cred-refresh').addEventListener('click',refreshCredentials);
+  $('btn-cred-clear').addEventListener('click',async()=>{
+    try{await call('credentials_clear',{});}catch(e){}
+    refreshCredentials();
+  });
+}
 
 /* ── 轨迹绘制 ── */
 #view-draw{z-index:65;background:var(--bg);padding:12px 16px 20px}
@@ -257,6 +335,77 @@ body.app-mode{padding:0;display:block;background:#0f1512;overflow:hidden}
 .app-mode .screen{border-radius:0}
 .app-mode .notch{display:none}
 .app-mode .statusbar{height:34px;padding-top:6px}
+
+/* ── 首页：计划条与剩余次数 ── */
+.task-meta2{display:flex;justify-content:space-between;gap:8px;margin-top:7px;font-size:11px;color:var(--gold2)}
+.plan-strip{display:flex;align-items:center;justify-content:space-between;gap:10px;background:var(--jade-soft);border-radius:14px;padding:10px 13px;margin:0 0 12px;font-size:11.5px;color:var(--jade2);line-height:1.5}
+.plan-strip b{font:700 11.5px "Cascadia Code",Consolas,monospace}
+.plan-strip button{border:0;background:transparent;color:var(--jade2);font:700 11.5px "Segoe UI",sans-serif;cursor:pointer;text-decoration:underline;padding:0;flex:0 0 auto}
+
+/* ── 设置页：计划 / 日志 / 外观 ── */
+.seg{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:8px 0 10px}
+.seg button{border:1.5px solid var(--line);background:var(--card);border-radius:11px;padding:9px 4px;font:700 12px "Segoe UI",sans-serif;color:var(--muted);cursor:pointer}
+.seg button.on{border-color:var(--jade2);background:var(--jade);color:#fff}
+.log-box{max-height:270px;overflow:auto;margin-top:10px;border-radius:12px;background:#101917;color:#cfe6da;border:1px solid var(--line);padding:10px 12px;font:11px/1.7 "Cascadia Code",Consolas,monospace;white-space:pre-wrap;word-break:break-all;scrollbar-width:thin;text-align:left}
+.log-head{display:flex;justify-content:space-between;gap:8px;font:10.5px "Cascadia Code",Consolas,monospace;color:var(--muted);margin-top:8px}
+.plan-row{display:grid;gap:5px;margin-bottom:13px}
+.plan-row label{font-size:11px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;color:var(--muted)}
+.plan-row input{width:100%;border:1.5px solid var(--line);background:#fbfaf5;border-radius:12px;padding:11px 13px;font:600 12.5px "Cascadia Code",Consolas,monospace;outline:0;color:var(--ink)}
+.plan-row input:focus{border-color:var(--jade2);box-shadow:0 0 0 3px rgba(40,96,79,.12);background:#fff}
+.plan-row small{font-size:10.5px;color:var(--muted);line-height:1.6}
+.plan-badge{display:inline-flex;align-items:center;gap:4px;font:700 10px "Cascadia Code",Consolas,monospace;padding:3px 8px;border-radius:999px;background:var(--bg2);color:var(--muted);margin-left:6px}
+.plan-badge.on{background:#e3f3e9;color:var(--ok)}
+.plan-badge.warn{background:#fbf3df;color:#8a6414}
+
+/* ── 深色模式（只换配色，不改任何提交逻辑） ── */
+body.dark{
+  --bg:#111816;--bg2:#18211e;--card:#1b2421;
+  --jade:#e8f1ea;--jade2:#63b892;--jade-soft:#21322b;
+  --gold:#d8b062;--gold2:#e7c877;--orange:#ff7a52;
+  --muted:#8b968f;--line:#2a3430;--ink:#e8efe9;
+  --ok:#4fbf86;--err:#ff8a76;
+}
+body.dark .screen{background:linear-gradient(180deg,var(--bg),var(--bg2))}
+body.dark .task-card{background:linear-gradient(150deg,#1d3a30,#152a23);color:#eaf2ec}
+body.dark .task-card .v-label{color:rgba(255,255,255,.55)}
+body.dark .rec-head{background:linear-gradient(150deg,#1d3a30,#152a23)}
+body.dark .app-logo{background:var(--jade2);color:#0b1512}
+body.dark .tabbar{background:rgba(16,22,20,.9);border-top-color:#232c28;box-shadow:0 -8px 24px rgba(0,0,0,.3)}
+body.dark .m-field input,
+body.dark .m-field select,
+body.dark .dd-btn,
+body.dark .dd-panel input,
+body.dark .set-row input,
+body.dark .plan-row input{background:#151d1a;color:var(--ink);border-color:var(--line)}
+body.dark .m-field input:focus,body.dark .dd-panel input:focus,body.dark .set-row input:focus,
+body.dark .plan-row input:focus{background:#1a2320}
+body.dark .m-btn{color:#0b1512}
+body.dark .m-btn.gold{background:transparent;color:var(--jade2);border-color:var(--jade2)}
+body.dark .m-btn.danger{background:transparent;color:var(--err);border-color:var(--err)}
+body.dark .dd-item.on,body.dark .mchip.on{color:#0b1512}
+body.dark .dd-item:hover{background:var(--jade-soft)}
+body.dark .rec{border-bottom-color:#222b27}
+body.dark .ring .track{stroke:#2a3430}
+body.dark .progress{background:rgba(255,255,255,.14)}
+body.dark .set-hint{background:#1e2925;color:#a9b6ae}
+body.dark .set-hint.warn{background:#33290f;color:#e6c268}
+body.dark .set-hint.err{background:#3a1e18;color:#ff9f8b}
+body.dark .set-info{border-top-color:var(--line)}
+body.dark .stamp.ok{color:#4fbf86;border-color:#4fbf86}
+body.dark .stamp.no{color:#ff8a76;border-color:#ff8a76}
+body.dark .dt-map,body.dark .dr-map{background:#18211e}
+body.dark .map-sat,body.dark .dr-hud{background:rgba(21,29,26,.92);border-color:#2a3430}
+body.dark .map-err{background:rgba(17,24,22,.94)}
+body.dark .tk-sheet{background:var(--bg)}
+body.dark .tk-btn{border-color:var(--line)}
+body.dark .plan-strip{background:var(--jade-soft);color:#8fd3b6}
+body.dark .plan-strip button{color:#8fd3b6}
+body.dark .seg button{background:var(--card);color:var(--muted)}
+body.dark .seg button.on{background:var(--jade2);color:#0b1512;border-color:var(--jade2)}
+body.dark .plan-badge.on{background:#1d3a2c;color:#7fd7a9}
+body.dark .plan-badge.warn{background:#33280f;color:#e6c268}
+body.dark .stage-info{color:#8d9a92}
+body.dark .phone{box-shadow:0 40px 90px rgba(0,0,0,.75),0 0 0 1.5px rgba(255,255,255,.08),inset 0 1px 1px rgba(255,255,255,.15)}
   </style>
 </head>
 <body>
@@ -298,8 +447,15 @@ body.app-mode{padding:0;display:block;background:#0f1512;overflow:hidden}
             <select id="sel-device" hidden><option value="">随机设备（默认）</option></select>
           </div>
           <div class="m-field" id="device-custom-row" hidden><input id="in-device-custom" placeholder="自定义设备名，形如 vivo(V2366GA)" autocomplete="off"></div>
-          <button class="m-btn" id="btn-login">登 录</button>
-          <button class="tk-btn" id="btn-takeover" type="button">同设备登录（安卓真机接管）</button>
+          <button class="lnk uuid-toggle" id="btn-uuid-toggle" type="button">设备 ID：自动生成 ›</button>
+          <div class="m-field uuid-row" id="uuid-row" hidden>
+            <div class="uuid-top"><span>deviceId · 64 位十六进制</span><button class="lnk" id="btn-uuid-gen" type="button">随机生成</button></div>
+            <input id="in-uuid" placeholder="64 位十六进制，留空 = 自动生成" autocomplete="off" spellcheck="false">
+            <small class="uuid-hint" id="uuid-hint">平台按这个 ID 认设备：换 ID 等于换一台手机，留空就用后台自动生成的那个。</small>
+          </div>
+          <label class="tk-chk" id="remember-row" style="margin:2px 0 8px"><input type="checkbox" id="in-remember"> 记住密码（本机加密保存，供计划任务失效时自动重登）</label>
+          <button class="m-btn" id="btn-login">登 录（手机端会掉登录）</button>
+          <button class="tk-btn" id="btn-takeover" type="button">同设备登录（安卓真机接管，手机不掉号）</button>
           <p class="m-err" id="login-err"></p>
         </div>
 
@@ -315,6 +471,12 @@ body.app-mode{padding:0;display:block;background:#0f1512;overflow:hidden}
             <div class="t-num">已完成 <b id="st-qualified">—</b> / <span id="st-target">—</span> 次</div>
             <div class="progress"><i id="task-bar"></i></div>
             <div class="task-meta"><span id="st-mileage">累计 — km</span><span id="st-morning">晨跑 — 次</span></div>
+            <div class="task-meta2"><span id="st-remain">还差 — 次</span><span id="st-avg">均次 — km</span></div>
+          </div>
+
+          <div class="plan-strip" id="plan-strip" hidden>
+            <span id="plan-strip-text">自动计划：未开启</span>
+            <button type="button" id="btn-plan-goto">管理</button>
           </div>
 
           <div class="app-card run-zone">
@@ -366,7 +528,11 @@ body.app-mode{padding:0;display:block;background:#0f1512;overflow:hidden}
           <div class="app-card" id="rec-list" style="padding:4px 16px">
             <div class="empty-tip">登录后查看真实记录</div>
           </div>
-          <button class="m-btn gold sm" id="btn-refresh-rec" style="width:100%">刷新记录</button>
+          <div class="row2" style="margin-bottom:12px">
+            <button class="m-btn gold sm" id="btn-refresh-rec" style="width:100%">刷新记录</button>
+            <button class="m-btn sm" id="btn-export" style="width:100%">导出 CSV</button>
+          </div>
+          <p class="task-note" id="rec-note">导出会把本学期记录写到本机 data/exports/，不联网。</p>
         </div>
 
         <!-- 设置 -->
@@ -377,6 +543,145 @@ body.app-mode{padding:0;display:block;background:#0f1512;overflow:hidden}
             <div class="fthumbs" id="fthumbs"></div>
             <input type="file" id="in-faces" accept="image/*" multiple hidden>
             <button class="m-btn sm" id="btn-add-face" style="width:100%">添加照片</button>
+          </div>
+          <div class="app-card">
+            <span class="v-label">跑步参数（每次提交都按这里生成轨迹）</span>
+            <div class="set-hint" id="run-opt-hint">打点间隔固定 2 秒（平台按这个判），这里调配速、步频、步幅和拟真程度。</div>
+            <div class="plan-row"><label>配速区间（min/km）</label>
+              <div class="row2"><input id="ro-pace-min" inputmode="decimal" placeholder="6.8"><input id="ro-pace-max" inputmode="decimal" placeholder="8.2"></div>
+              <small>数字越大越慢；平台按这个判成绩，别离真实水平太远。默认是按本校正常跑完 2 km 的实测水平给的。</small>
+            </div>
+            <div class="plan-row"><label>步频区间（spm）</label>
+              <div class="row2"><input id="ro-cad-min" inputmode="decimal" placeholder="132"><input id="ro-cad-max" inputmode="decimal" placeholder="150"></div>
+              <small>上报的步频会落在区间内；和步幅冲突时以步频为准。</small>
+            </div>
+            <div class="plan-row"><label>步幅区间（米）</label>
+              <div class="row2"><input id="ro-stride-min" inputmode="decimal" placeholder="0.92"><input id="ro-stride-max" inputmode="decimal" placeholder="1.02"></div>
+              <small>步数 = 里程 ÷ 步幅；掉速时步幅会跟着降一点，步频只小幅下降。</small>
+            </div>
+            <div class="row2">
+              <div class="plan-row" style="margin:0"><label>圈间掉速 %</label><input id="ro-drift" inputmode="decimal" placeholder="0.5"></div>
+              <div class="plan-row" style="margin:0"><label>速度浮动 %</label><input id="ro-jitter" inputmode="decimal" placeholder="5"></div>
+            </div>
+            <div class="row2" style="margin-top:10px">
+              <div class="plan-row" style="margin:0"><label>全程掉速 %</label><input id="ro-dip" inputmode="decimal" placeholder="55"></div>
+              <div class="plan-row" style="margin:0"><label>末段冲刺 %</label><input id="ro-kick" inputmode="decimal" placeholder="0"></div>
+            </div>
+            <div class="row2" style="margin-top:10px">
+              <div class="plan-row" style="margin:0"><label title="步频自身的慢变起伏（像喘气），0=只跟着速度走">步频起伏 %</label><input id="ro-cadswing" inputmode="decimal" placeholder="8"></div>
+              <div class="plan-row" style="margin:0"><label>走段占里程 %</label><span class="set-hint" style="margin:0">10~16（自动）</span></div>
+            </div>
+            <div class="set-hint" id="run-opt-shape-hint">「全程掉速」= 起跑到终点整体慢多少（55 就是起点 1.28 倍、终点 0.72 倍）；「圈间掉速」管每圈再掉一点；「走一段概率」是中途"缓一口气"的概率。</div>
+            <div class="row2" style="margin-top:10px">
+              <div class="plan-row" style="margin:0"><label title="每一圈的起点横向挪开多少米；按顺序慢慢漂，不会互相穿插">每圈路径偏移 米</label><input id="ro-shift" inputmode="decimal" placeholder="4.5"></div>
+              <div class="plan-row" style="margin:0"><label title="同一圈内左右轻微摆动的幅度">圈内摆动 米</label><input id="ro-wobble" inputmode="decimal" placeholder="1.8"></div>
+            </div>
+            <div class="row2" style="margin-top:10px">
+              <div class="plan-row" style="margin:0"><label title="每个定位点的随机漂移量；1.3 接近真机 11-22 那条的手感，0.7 更顺">GPS 噪声 米</label><input id="ro-gps" inputmode="decimal" placeholder="1.3"></div>
+              <div class="plan-row" style="margin:0"><label title="逐点速度上下的百分比抖动">逐点抖动 %</label><input id="ro-pnoise" inputmode="decimal" placeholder="7"></div>
+            </div>
+            <div class="row2" style="margin-top:10px">
+              <div class="plan-row" style="margin:0"><label title="偶尔冒出一个明显偏离的点（真机 2 km 记录里就有几处）">尖峰概率 %</label><input id="ro-glitch" inputmode="decimal" placeholder="1.2"></div>
+              <div class="plan-row" style="margin:0"><label title="中途停下来走一段的概率">走一段概率 %</label><input id="ro-walk" inputmode="decimal" placeholder="90"></div>
+            </div>
+            <div class="set-hint" id="run-opt-texture-hint">这两项决定「速度曲线」的手感：逐点抖动让每 2 秒的速度上下抖，尖峰概率决定偶尔那几根竖线（真机 2 km 实测中位 10.1、均值 8.0、尖峰到 22 km/h）。</div>
+            <details style="margin-top:10px;border:1px solid var(--line);border-radius:12px;padding:8px 10px">
+              <summary style="cursor:pointer;font-size:12.5px;font-weight:700">各项参数是干什么的（点开看）</summary>
+              <div class="set-hint" style="margin-top:8px;line-height:1.75">
+                <b>配速区间</b>：整场平均配速的上下限，平台按这个判成绩。数字越大越慢。<br>
+                <b>步频区间</b>：上报的步频（每分钟步数）会落在这里；和步幅冲突时以步频为准。<br>
+                <b>步幅区间</b>：一步多长（米）。步数 = 里程 ÷ 步幅；掉速时步幅先降、步频只小幅降。<br>
+                <b>圈间掉速 %</b>：每跑一圈再慢一点点（0.5 就是每圈慢 0.5%）。<br>
+                <b>速度浮动 %</b>：逐点的慢变抖动，越大曲线越"活"。<br>
+                <b>全程掉速 %</b>：起跑到终点整体慢多少（55 = 起点 1.28 倍、终点 0.72 倍）。<br>
+                <b>末段冲刺 %</b>：最后一段加速多少（0 = 不冲，真机结尾通常是慢的）。<br>
+                <b>步频起伏 %</b>：步频自身像喘气一样的起伏，0 = 只跟着速度走；平均步频仍按区间算。<br>
+                <b>每圈路径偏移 米</b>：每圈的起点横向挪开多少，按顺序慢慢漂（不会互相穿插）。<br>
+                <b>圈内摆动 米</b>：同一圈内左右轻微摆动的幅度。<br>
+                <b>GPS 噪声 米</b>：定位点的随机漂移量。0.7 时有轻微摆动（毛糙度中位 ~0.4 米），1.3 以上会明显"抖"。<br>
+                <b>逐点抖动 %</b>：上报速度每 2 秒上下抖多少（影响速度曲线细节）。<br>
+                <b>尖峰概率 %</b>：偶尔冒出一根明显偏快的点（真机记录里就有），0 = 不出现。<br>
+                <b>走一段概率 %</b>：中途停下来走一段的概率；走段占 10~16% 里程，会自动算。
+              </div>
+            </details>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px">
+              <button class="m-btn sm" id="btn-run-opt-save">保存参数</button>
+              <button class="m-btn sm gold" id="btn-run-opt-reset">恢复默认</button>
+            </div>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px">
+              <button class="m-btn sm" id="btn-calib-record">用真机记录校准</button>
+              <button class="m-btn sm" id="btn-calib-apply" disabled>应用建议</button>
+            </div>
+            <div style="display:grid;grid-template-columns:1fr;gap:8px;margin-top:8px">
+              <button class="m-btn sm" id="btn-preflight">跑前自检（本机生成一次，不发包）</button>
+            </div>
+            <div class="set-info" id="calib-state">用你自己在真机上跑过的一条记录，反推走线幅度、GPS 噪声，以及速度曲线的手感（逐点抖动 / 尖峰概率）。</div>
+            <div class="set-info" id="preflight-state">自检会按平台口径核对：平均配速、步频、步幅、分段、采样间隔、GPS 跳点。</div>
+            <div class="set-info" id="run-opt-state">—</div>
+          </div>
+          <div class="app-card">
+            <span class="v-label">自动跑步计划</span>
+            <div class="set-hint" id="plan-hint">开启后本机按规则自动提交跑步；客户端退出就不再执行（不做后台常驻）。</div>
+            <div class="plan-row">
+              <label>模式</label>
+              <div class="dd" data-dd="sel-plan-mode"><button type="button" class="dd-btn"><span></span><i>▾</i></button><div class="dd-panel" hidden><div class="dd-list"></div></div></div>
+              <select id="sel-plan-mode" hidden>
+                <option value="daily">按时间（每天固定时刻）</option>
+                <option value="quota">补到目标次数</option>
+                <option value="catchup">一次补 N 次</option>
+              </select>
+              <small id="plan-mode-tip">每天在下面的时刻各跑一次。</small>
+            </div>
+            <div class="plan-row" id="plan-times-row">
+              <label>时刻（24 小时制）</label>
+              <input id="plan-times" placeholder="06:30,18:00" autocomplete="off">
+              <small>多个时刻用逗号分隔，最多 6 个；一天最多跑「每日上限」次。</small>
+            </div>
+            <div class="plan-row" id="plan-weekdays-row">
+              <label>每周哪天</label>
+              <input id="plan-weekdays" placeholder="1,2,3,4,5,6,7" autocomplete="off">
+              <small>1=周一 … 7=周日，逗号分隔。</small>
+            </div>
+            <div class="plan-row" id="plan-target-row" hidden>
+              <label>目标次数</label>
+              <input id="plan-target" placeholder="留空 = 读平台下发" inputmode="numeric">
+              <small>平台没下发目标次数时填这里，例如 40。</small>
+            </div>
+            <div class="plan-row" id="plan-catchup-row" hidden>
+              <label>补跑次数</label>
+              <input id="plan-catchup" placeholder="3" inputmode="numeric">
+              <small>连续补这么多次，补满自动关闭计划。</small>
+            </div>
+            <div class="row2">
+              <div class="plan-row" style="margin:0"><label>每次距离（米）</label><input id="plan-distance" placeholder="2000" inputmode="numeric"></div>
+              <div class="plan-row" style="margin:0"><label>每日上限</label><input id="plan-maxday" placeholder="2" inputmode="numeric"></div>
+            </div>
+            <div class="row2" style="margin-top:10px">
+              <div class="plan-row" style="margin:0"><label>间隔（分钟）</label><input id="plan-gap" placeholder="90" inputmode="numeric"></div>
+              <div class="plan-row" style="margin:0"><label>跑区</label>
+                <div class="dd" data-dd="sel-plan-area"><button type="button" class="dd-btn"><span></span><i>▾</i></button><div class="dd-panel" hidden><div class="dd-list"></div></div></div>
+                <select id="sel-plan-area" hidden><option value="">第一个跑区</option></select>
+              </div>
+            </div>
+            <label class="tk-chk" style="margin:6px 0 2px"><input type="checkbox" id="plan-fast"> 快速模式（不模拟真实时长，抽查更少）</label>
+            <label class="tk-chk" style="margin:2px 0 2px"><input type="checkbox" id="plan-relogin"> 登录失效时自动重登（用本机加密保存的账号密码）</label>
+            <label class="tk-chk" style="margin:2px 0 8px"><input type="checkbox" id="plan-enabled"> 开启计划</label>
+            <label class="tk-chk" style="margin:2px 0 2px"><input type="checkbox" id="plan-silent"> 静默运行（开机自启 · 后台无窗口）</label>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:6px">
+              <button class="m-btn sm" id="btn-silent-stop">停止静默进程</button>
+              <button class="m-btn sm" id="btn-silent-refresh">刷新静默状态</button>
+            </div>
+            <div class="set-info" id="silent-state" style="margin-bottom:8px">—</div>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:6px">
+              <button class="m-btn sm" id="btn-cred-refresh">刷新凭据状态</button>
+              <button class="m-btn sm" id="btn-cred-clear">清除已存密码</button>
+            </div>
+            <div class="set-info" id="cred-state" style="margin-bottom:8px">—</div>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+              <button class="m-btn sm" id="btn-plan-save">保存计划</button>
+              <button class="m-btn sm gold" id="btn-plan-now">立即跑一次</button>
+            </div>
+            <div class="set-info" id="plan-state">—</div>
           </div>
           <div class="app-card">
             <span class="v-label">跑区轨迹绘制</span>
@@ -416,19 +721,42 @@ body.app-mode{padding:0;display:block;background:#0f1512;overflow:hidden}
             <div class="set-info" id="version-state" hidden></div>
           </div>
           <div class="app-card">
+            <span class="v-label">运行日志</span>
+            <div class="set-hint" id="log-hint">排障用：只读 logs/app.log 的尾部，不改动任何文件。</div>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+              <button class="m-btn sm" id="btn-log-load">查看最近 200 行</button>
+              <button class="m-btn sm gold" id="btn-log-open">打开日志目录</button>
+            </div>
+            <div class="log-head" id="log-head" hidden><span id="log-file">—</span><span id="log-size">—</span></div>
+            <div class="log-box" id="log-box" hidden></div>
+          </div>
+          <div class="app-card">
+            <span class="v-label">外观</span>
+            <div class="seg" id="seg-theme">
+              <button type="button" data-t="light">浅色</button>
+              <button type="button" data-t="dark">深色</button>
+              <button type="button" data-t="auto">跟随系统</button>
+            </div>
+            <div class="set-hint" id="theme-hint">深色模式只改界面配色，不影响任何提交逻辑。</div>
+          </div>
+          <div class="app-card">
             <span class="v-label">关于</span>
             <div class="ab-top"><b>茉莉 · 云运动</b><span class="pill gold">v1.0</span></div>
             <p class="ab-desc">校园跑步 App「云运动」的第三方桌面客户端，仅供学习交流与技术研究。账号、轨迹、照片等数据只存本机。</p>
-            <button class="ab-url" id="btn-repo" type="button">github.com/GoldenJinDev/moli-cloud-sports</button>
+            <button class="ab-url" id="btn-repo" type="button">github.com/zsnmsl/moli-cloud-sports-new</button>
             <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:2px">
               <button class="m-btn sm gold" id="btn-repo-copy">复制地址</button>
               <button class="m-btn sm gold" id="btn-issues">提 Issue</button>
             </div>
           </div>
           <div class="app-card">
-            <span class="v-label">账号</span>
+            <span class="v-label">账号与本机文件</span>
             <div class="set-info" id="set-account">未登录</div>
-            <button class="m-btn danger" id="btn-logout">退出登录并清除本机数据</button>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px">
+              <button class="m-btn sm gold" id="btn-open-data">打开数据目录</button>
+              <button class="m-btn sm gold" id="btn-open-exports">导出目录</button>
+            </div>
+            <button class="m-btn danger" id="btn-logout" style="margin-top:10px">退出登录并清除本机数据</button>
           </div>
         </div>
 
@@ -439,6 +767,7 @@ body.app-mode{padding:0;display:block;background:#0f1512;overflow:hidden}
             <h4>轨迹绘制</h4>
             <span class="pill" id="draw-found">未查询</span>
           </div>
+          <div class="set-hint warn" id="draw-health" hidden></div>
           <div class="m-field">
             <div class="dd" data-dd="dr-area"><button type="button" class="dd-btn"><span></span><i>▾</i></button><div class="dd-panel" hidden><div class="dd-list"></div></div></div>
             <select id="dr-area" hidden><option value="—">选择跑区</option></select>
@@ -478,9 +807,12 @@ body.app-mode{padding:0;display:block;background:#0f1512;overflow:hidden}
           <div class="speed-bar-lb"><span>慢</span><span>快</span></div>
           <div class="app-card dt-stats">
             <div><b id="dt-pace">—</b><span>平均配速</span></div>
+            <div><b id="dt-speed">—</b><span>平均速度</span></div>
             <div><b id="dt-dur">—</b><span>用时</span></div>
             <div><b id="dt-cad">—</b><span>步频</span></div>
           </div>
+          <div id="dt-chart" class="app-card" style="padding:8px 10px 4px;margin:10px 0"></div>
+          <div id="dt-cadchart" class="app-card" style="padding:8px 10px 4px;margin:10px 0"></div>
           <p class="dt-msg" id="dt-msg"></p>
           <div class="dt-map"><div id="dt-map-box" style="position:absolute;inset:0"></div><button class="map-sat" id="btn-dt-sat" type="button">卫星</button></div>
         </div>
@@ -670,12 +1002,19 @@ async function loadSchools(){
 }
 async function doLogin(user,pass,school,saveAcct){
   const payload={user,password:pass,school_code:school};
-  const su=localStorage.getItem(LS.uuid),sd=localStorage.getItem(LS.device);
+  const remember=!!($('in-remember')&&$('in-remember').checked);
+  if(remember)payload.remember=true;
+  // 设备 ID：登录页手填的优先（留空则用上次记住的，都没有就交给后台生成）
+  const typed=uuidValue();
+  if(typed&&!UUID_RE.test(typed))throw Error('设备 ID 应为 64 位十六进制，或留空用自动生成');
+  const su=typed||localStorage.getItem(LS.uuid),sd=localStorage.getItem(LS.device);
   if(su)payload.uuid=su;
   if(sd)payload.device_name=sd;
   const d=await call('login',payload);
   if(d.uuid)localStorage.setItem(LS.uuid,d.uuid);
   if(d.device_name)localStorage.setItem(LS.device,d.device_name);
+  if(!$('uuid-row').hidden&&d.uuid)$('in-uuid').value=d.uuid;
+  refreshUuidToggle();
   session={...d,login_at:Date.now()};
   saveSession();
   if(saveAcct)localStorage.setItem(LS.acct,JSON.stringify({user,password:pass,school_code:school}));
@@ -694,12 +1033,13 @@ $('btn-login').addEventListener('click',async()=>{
 });
 
 /* ── 同设备登录：从自己的安卓真机接管会话 ── */
-const tk={mode:'guide',job:null,timer:null,clear:true,err:''};
+const tk={mode:'guide',job:null,timer:null,clear:false,err:'',manual:''};
 const TK_TUTORIAL=[
   '手机「设置 → 关于手机」，连续点「版本号」7 次，开启开发者模式',
   '「设置 → 开发者选项」里打开「USB 调试」',
   '用数据线连接电脑，手机弹出「允许 USB 调试」→ 勾选「一律允许」',
   '在手机上打开云运动 App。工具读的是它自己打印到调试日志里的明文，不请求业务服务器，也不会解密 HTTPS',
+  '手机已经是登录状态时不会再打印 token：程序会先用日志里最近那一条；要新鲜的就在云运动里退出登录再登一次',
 ];
 function tkOpen(){
   const err=$('login-err');err.textContent='';
@@ -726,20 +1066,51 @@ function tkLogHtml(){
   return log.length?'<div class="tk-log">'+esc(log.join('\n'))+'</div>':'';
 }
 function tkHint(cls,text){return `<div class="set-hint${cls?' '+cls:''}">${esc(text)}</div>`;}
+function tkManualHtml(){
+  const p=(tk.job&&tk.job.partial)||{};
+  if(!p.uuid||!(tk.job&&tk.job.status==='failed'))return '';
+  return '<div class="plan-row" style="margin-top:2px"><label>手动填 token（日志里没读到就用这个）</label>'
+    +`<input id="tk-manual" value="${esc(tk.manual||'')}" placeholder="3f2a9c41-8b7d-4e56-9a10-6c3d8e5f7b21" autocomplete="off" spellcheck="false"></div>`
+    +tkHint('','设备身份已读到：'+p.device_name+'（'+String(p.uuid).slice(0,10)+'…）。'
+      +'token 从抓包或别的工具拿到也行，配着这台设备登录。');
+}
+function tkManualFoot(){
+  const p=(tk.job&&tk.job.partial)||{};
+  return (p.uuid&&tk.job&&tk.job.status==='failed')
+    ? '<button class="m-btn gold" id="tk-manual-ok" type="button">用这个 token 继续</button>' : '';
+}
+async function tkManual(){
+  const btn=$('tk-manual-ok'),inp=$('tk-manual');
+  const v=((inp&&inp.value)||'').trim();
+  tk.manual=v;
+  if(!v){tk.err='请先把 token 粘进来';tkShow('guide',tk.err);return;}
+  btn.disabled=true;btn.textContent='校验中…';
+  try{
+    const r=await call('takeover_manual',{token:v});
+    tk.job=r;
+    if(r.status==='done'){tk.err='';tk.manual='';tkShow('result');return;}
+    tk.err=r.manual_error||'token 没通过校验';
+  }catch(e){tk.err=e.message;}
+  tkShow('guide',tk.err);
+}
 function tkRender(){
   $('tk-title').textContent=tkTitle();
   const body=$('tk-body'),foot=$('tk-foot');
   if(tk.mode==='guide'){
     body.innerHTML=tkHint('','仅支持安卓设备。需要本机有 adb（平台工具），并让手机处于可调试状态。')
       +'<ol class="tk-tut">'+TK_TUTORIAL.map(t=>`<li>${esc(t)}</li>`).join('')+'</ol>'
-      +tkHint('warn','接管后本机会使用真机的设备身份，请勿再用其他客户端频繁换设备。');
+      +tkHint('warn','接管后本机会使用真机的设备身份，请勿再用其他客户端频繁换设备。')
+      +tkManualHtml();
     foot.innerHTML=(tk.err?tkHint('err',tk.err):'')
-      +'<label class="tk-chk"><input type="checkbox" id="tk-clear"'+(tk.clear?' checked':'')+'>开始前清空设备日志（推荐，避免读到旧会话的 token）</label>'
+      +'<label class="tk-chk"><input type="checkbox" id="tk-clear"'+(tk.clear?' checked':'')+'>开始前清空设备日志（只在"现成日志里的 token 都用不了"时才有必要）</label>'
       +'<button class="m-btn" id="tk-start" type="button">开始检测</button>'
-      +'<button class="m-btn gold" id="tk-adb" type="button">本机没有 adb，自动下载</button>';
+      +'<button class="m-btn gold" id="tk-adb" type="button">本机没有 adb，自动下载</button>'
+      +tkManualFoot();
     $('tk-clear').addEventListener('change',e=>{tk.clear=e.target.checked;});
     $('tk-start').addEventListener('click',tkStart);
     $('tk-adb').addEventListener('click',tkInstallAdb);
+    const mb=$('tk-manual-ok');
+    if(mb)mb.addEventListener('click',tkManual);
     return;
   }
   if(tk.mode==='run'){
@@ -753,9 +1124,17 @@ function tkRender(){
   }
   const r=(tk.job&&tk.job.result)||{};
   const rows=[['设备名',r.device_name],['系统版本',r.sys_edition],['设备号',r.uuid],['token',tkMask(r.token)]];
+  const src=r.uuid_source||'phone';
+  const srcHint={
+    phone:'',
+    'phone(root)':'设备号是从真机文件里用 root 读到的。',
+    logcat:'真机文件读不到（Android 11+ 常见），设备号是从调试日志的请求头里取的，仍是真机那台。',
+    generated:'真机文件读不到、日志里也没有设备号，本次用本机生成的新设备号：平台会把它当成一台新设备。'
+  }[src]||'';
   body.innerHTML='<div class="tk-out">'+rows.map(([k,v])=>
     `<div class="tk-row"><em>${esc(k)}</em><span>${esc(v||'—')}</span></div>`).join('')+'</div>'
-    +tkHint('','登录后本机将以这台设备的身份提交跑步。');
+    +tkHint(src==='generated'?'warn':'',srcHint||'登录后本机将以这台设备的身份提交跑步。')
+    +(src!=='phone'?tkHint('','设备号来源：'+src):'');
   foot.innerHTML=(tk.err?tkHint('err',tk.err):'')
     +'<button class="m-btn" id="tk-login" type="button">用此设备登录</button>'
     +'<button class="m-btn gold" id="tk-again" type="button">重新抓取</button>';
@@ -766,7 +1145,8 @@ function tkMask(t){return t?String(t).slice(0,6)+'…'+String(t).slice(-4):'';}
 function tkPaint(snap){tk.job=snap;tkRender();}
 async function tkStart(){
   let err='';
-  try{tk.job=await call('takeover_start',{clear_log:tk.clear});}
+  const school=(selSchool&&selSchool.schoolCode)||(session&&session.school_code)||'';
+  try{tk.job=await call('takeover_start',{clear_log:tk.clear,school_code:school});}
   catch(e){err=e.message;}
   if(tk.timer)clearInterval(tk.timer);
   tk.timer=setInterval(tkTick,900);
@@ -806,6 +1186,8 @@ async function tkLogin(){
     });
     localStorage.setItem(LS.uuid,d.uuid);
     localStorage.setItem(LS.device,d.device_name);
+    if(!$('uuid-row').hidden)$('in-uuid').value=d.uuid;   // 接管后用真机的设备 ID 覆盖手填值
+    refreshUuidToggle();
     localStorage.setItem(LS.acct,JSON.stringify({user:d.user,school_code:d.school_code}));
     session={...d,login_at:Date.now()};
     saveSession();applySession();tkClose();show('home');
@@ -817,7 +1199,7 @@ $('btn-takeover').addEventListener('click',tkOpen);
 $('tk-close').addEventListener('click',tkClose);
 
 /* ── 外链与跑区轨迹检测 ── */
-const REPO='https://github.com/GoldenJinDev/moli-cloud-sports';
+const REPO='https://github.com/zsnmsl/moli-cloud-sports-new';
 const EXT={amap:'https://console.amap.com/dev/key/app',repo:REPO,issues:REPO+'/issues'};
 function openExternal(u){const p=window.pywebview;if(p&&p.openUrl)p.openUrl(u);}
 function copyText(t){const p=window.pywebview;if(p&&p.copyText)p.copyText(t);}
@@ -858,7 +1240,10 @@ function applySession(){
   $('dr-area').innerHTML=$('sel-area').innerHTML;
   if(areas.length)areaChanged();
   updateFaceHint();
+  refreshFaceCount();
   loadStats();
+  loadPlan(true);
+  loadRunOptions(false);
 }
 
 /* ── 统计 ── */
@@ -872,6 +1257,18 @@ async function loadStats(){
     $('st-mileage').textContent='累计 '+(st.totalMileage??st.distance??'—')+' km';
     $('st-morning').textContent='晨跑 '+(st.morningQualifiedCount??'—')+' 次';
     if(q!=='—'&&tg!=='—'&&+tg>0)$('task-bar').style.width=Math.min(q/tg*100,100)+'%';
+    // 还差几次、按历史均次估算还差多少公里
+    const qn=Number(q),tn=Number(tg);
+    if(Number.isFinite(qn)&&Number.isFinite(tn)&&tn>0){
+      const left=Math.max(0,tn-qn);
+      $('st-remain').textContent=left>0?`还差 ${left} 次达标`:'已达标 ✓';
+      const recs=(d.records&&d.records.data)||{};
+      const km=Number(recs.sumKm)||0,num=Number(recs.sumNumber)||0;
+      if(num>0&&km>0){
+        const avg=km/num;
+        $('st-avg').textContent=left>0?`均次 ${avg.toFixed(2)} km · 约 ${(left*avg).toFixed(1)} km`:`均次 ${avg.toFixed(2)} km`;
+      }else $('st-avg').textContent='均次 — km';
+    }
   }catch(e){/* 静默 */}
 }
 
@@ -899,21 +1296,81 @@ $('btn-yunrun').addEventListener('click',async()=>{
   try{
     const body={user:session.user,school_code:session.school_code,uuid:session.uuid,device_name:session.device_name,
       token:session.token,target_distance:dist,ra_name:a.raName,fast:$('sel-speed').value==='fast'};
+    // 跑步参数（配速/步频/步幅/拟真风格）：设置页存的那份也一起带上，后台再用本机文件兜底
+    if(runOpts){
+      if(runOpts.pace_range_min_per_km)body.pace_range_min_per_km=runOpts.pace_range_min_per_km;
+      if(runOpts.cadence_range_spm)body.cadence_range_spm=runOpts.cadence_range_spm;
+      if(runOpts.stride_range_m)body.stride_range_m=runOpts.stride_range_m;
+      if(runOpts.style)body.style=runOpts.style;
+    }
     const d=await call('yun_run',body);
-    if(d.task_id){note.textContent='任务已创建：'+d.task_id;$('kv-task').textContent=d.task_id.slice(0,8)+'…';startPoll(d.task_id);}
+    if(d.task_id){
+      note.textContent='任务已创建：'+d.task_id;
+      $('kv-task').textContent=d.task_id.slice(0,8)+'…';
+      $('run-state').textContent='排队';$('run-state-sub').textContent='准备中…';setRing(0);
+      startPoll(d.task_id);
+    }
     else{const r=d.result||{},bad=r.qualified===false;note.className='task-note'+(bad?' err':'');note.textContent=(bad?'不合格：':'完成：')+(r.msg||r.reason||JSON.stringify(r));$('run-state').textContent=bad?'不合格':'完成';$('run-ring').style.strokeDashoffset='0';loadStats();}
   }catch(e){note.className='task-note err';note.textContent=e.message;}
   finally{if(!pollTimer)btn.disabled=false;}
 });
+async function refreshRouteHealth(){
+  const box=$('draw-health'); if(!box)return;
+  try{
+    const r=await call('route_health',{});
+    const bad=(r&&r.tracks)||[];
+    if(!bad.length){box.hidden=true;box.textContent='';return;}
+    const first=bad[0], d=(first.defects||[])[0]||{};
+    const more=bad.length>1?'（另有 '+(bad.length-1)+' 条）':'';
+    box.hidden=false;
+    box.textContent='\u26a0 '+first.school+'/'+first.name+' 在 ('+d.lon+', '+d.lat+') 处两侧只隔 '+d.gap_m
+      +' 米，模拟时几条轨迹会在那里挤成一束，建议把这一小段重画得宽一些'+more;
+  }catch(e){box.hidden=true;}
+}
+
+const RING_C=326;                       // 圆环周长（r=52 的 2πr），和 CSS 里的 dasharray 一致
+function setRing(frac){
+  const f=Math.max(0,Math.min(1,Number(frac)||0));
+  $('run-ring').style.strokeDashoffset=String(RING_C*(1-f));
+}
+/* 慢速任务的进度：mileage_m/target_m 来自后台任务表，纯本机计算，不会再发任何数据包 */
+function runProgress(t){
+  const p=t&&t.progress;
+  if(!p||!Number(p.target_m))return null;
+  const done=Number(p.mileage_m)||0, total=Number(p.target_m);
+  const frac=Math.max(0,Math.min(1,done/total));
+  let label=(done/1000).toFixed(2)+' / '+(total/1000).toFixed(2)+' km';
+  if(Number(p.total))label+=' · 第 '+Math.min((Number(p.batch)||0)+1,Number(p.total))+'/'+p.total+' 批';
+  return {frac,label};
+}
+function renderTaskProgress(t){
+  const st=t.status, prog=runProgress(t);
+  const word=({pending:'排队',running:'进行中',done:'完成',failed:'失败'})[st]||st;
+  if(st==='running'&&prog){
+    $('run-state').textContent=Math.round(prog.frac*100)+'%';
+    $('run-state-sub').textContent=prog.label;
+    setRing(prog.frac);
+  }else if(st==='done'){
+    $('run-state').textContent='完成';
+    $('run-state-sub').textContent=t.result||'完成';
+    setRing(1);
+  }else if(st==='failed'){
+    $('run-state').textContent='失败';
+    $('run-state-sub').textContent=t.result||'失败';
+    setRing(prog?prog.frac:0);
+  }else{
+    $('run-state').textContent=word;
+    $('run-state-sub').textContent=prog?prog.label:'排队中…';
+    setRing(prog?prog.frac:0);
+  }
+}
 function startPoll(taskId){
   clearInterval(pollTimer);let ticks=0;
   pollTimer=setInterval(async()=>{
     ticks++;
     try{
       const t=await call('task',{task_id:taskId});
-      $('run-state').textContent=({pending:'排队',running:'进行中',done:'完成',failed:'失败'})[t.status]||t.status;
-      $('run-state-sub').textContent=t.status==='running'?'执行中…':(t.result||t.status);
-      $('run-ring').style.strokeDashoffset=String(326*(t.status==='running'?0.5:t.status==='done'?0:1));
+      renderTaskProgress(t);
       if(t.status==='done'||t.status==='failed'){
         clearInterval(pollTimer);pollTimer=null;
         $('btn-yunrun').disabled=false;
@@ -923,7 +1380,7 @@ function startPoll(taskId){
     }catch(e){
       if(ticks>3){clearInterval(pollTimer);pollTimer=null;$('btn-yunrun').disabled=false;}
     }
-  },4000);
+  },2000);
 }
 
 /* ── 记录页（have_yd_info → crsReocordInfoList） ── */
@@ -973,18 +1430,28 @@ async function openDetail(rec){
   $('dt-res').textContent=ok?'成绩合格':'成绩不合格';
   $('dt-res').className='res '+(ok?'ok':'no');
   $('dt-start').textContent='—';$('dt-pace').textContent='—';$('dt-dur').textContent='—';$('dt-cad').textContent='—';
+  if($('dt-speed'))$('dt-speed').textContent='—';
+  if($('dt-chart'))$('dt-chart').innerHTML='';
+  if($('dt-cadchart'))$('dt-cadchart').innerHTML='';
   $('dt-msg').textContent='加载中…';$('dt-msg').className='dt-msg';
   try{
     const d=await call('run_record_detail',{...sportBody(),record_id:rec.id});
     const r=d.data||{};
     $('dt-start').textContent='开始时间: '+(r.recordStartTime||rec.recordEndTime||'');
-    $('dt-pace').textContent=(r.recodePace!=null?Number(r.recodePace).toFixed(2):'—')+"'";
-    $('dt-dur').textContent=fmtDur(r.duration??0);
-    $('dt-cad').textContent=r.recodeCadence??'—';
+    const series=recordSpeedSeries(r);
+    const cad=recordCadenceSeries(r);
+    const paceMin=series.totalT>0&&series.totalM>0?((series.totalT/60)/(series.totalM/1000)):0;
+    $('dt-pace').textContent=(paceMin>0?paceMin.toFixed(2)
+      :(r.recodePace!=null?Number(r.recodePace).toFixed(2):'—'))+"'";
+    $('dt-dur').textContent=fmtDur(Number(r.duration)||series.totalT||0);
+    $('dt-cad').textContent=cad.avg>0?String(Math.round(cad.avg)):(r.recodeCadence||'—');
+    if($('dt-speed'))$('dt-speed').textContent=series.avg>0?series.avg.toFixed(1)+' 公里/时':'—';
+    renderSpeedChart(r,series,d.speedField);
+    renderCadenceChart(r,cad);
     const clone=String(r.remake||'').split('|')[0];
     $('dt-msg').textContent=ok?'您已完成本次健跑,请继续加油!':(clone&&clone!=='0'?'疑似克隆检测标记':'本次成绩未达标');
     $('dt-msg').className='dt-msg'+(ok?'':' no');
-    renderDetailMap(r);
+    renderDetailMap(r,series);
   }catch(e){$('dt-msg').textContent='详情加载失败：'+e.message;$('dt-msg').className='dt-msg no';}
 }
 $('btn-dt-back').addEventListener('click',()=>show('rec'));
@@ -993,22 +1460,143 @@ function fmtDur(sec){
   const h=Math.floor(sec/3600),m=Math.floor(sec%3600/60),s=sec%60;
   return String(h).padStart(2,'0')+':'+String(m).padStart(2,'0')+':'+String(s).padStart(2,'0');
 }
-function speedColor(sp,min,max){
-  const t=max>min?Math.min(Math.max((sp-min)/(max-min),0),1):.5;
-  return `hsl(${Math.round(120*(1-t))},75%,45%)`;
+function speedColor(v,min,max){
+  const t=max>min?Math.min(Math.max((v-min)/(max-min),0),1):.5;
+  return `hsl(${Math.round(120*t)},75%,45%)`;   // 绿=快、红=慢
 }
-async function renderDetailMap(r){
+/* 逐点速度（km/h）：只用里程和时间算，和平台那个 speed 字段无关——
+   这样不管平台把字段理解成"速度"还是"配速"，我们画的都是物理上唯一正确的那条曲线 */
+function recordSpeedSeries(r){
+  const rows=(r.pointsList||[]).map(p=>({m:Number(p.runMileage),t:Number(p.runTime)}))
+    .filter(p=>Number.isFinite(p.m)&&Number.isFinite(p.t)&&p.m>=0);
+  const pts=[];let totalM=0,totalT=0;
+  for(let i=1;i<rows.length;i++){
+    const dm=rows[i].m-rows[i-1].m,dt=rows[i].t-rows[i-1].t;
+    if(dt<=0||dm<=0)continue;
+    totalM+=dm;totalT+=dt;
+    pts.push({d:rows[i].m/1000,v:3.6*dm/dt});
+  }
+  const avg=totalT>0?3.6*totalM/totalT:0;
+  const vmax=pts.length?Math.max(...pts.map(p=>p.v)):0;
+  const vmin=pts.length?Math.min(...pts.map(p=>p.v)):0;
+  return {pts,avg,vmax,vmin,totalM,totalT};
+}
+function renderSpeedChart(r,series,field){
+  const box=$('dt-chart');if(!box)return;
+  const pts=series.pts||[];
+  if(pts.length<3){box.innerHTML='<div class="empty-tip" style="position:static;padding:6px 0">该记录没有足够的里程/时间点，画不出速度曲线</div>';return;}
+  const W=600,H=110,pl=34,pr=8,pt=10,pb=18;
+  const dmax=pts[pts.length-1].d||1;
+  const vhi=Math.max(series.vmax,series.avg*1.15),vlo=Math.max(0,Math.min(series.vmin,series.avg*0.85));
+  const X=d=>pl+(W-pl-pr)*(d/dmax);
+  const Y=v=>pt+(H-pt-pb)*(1-(v-vlo)/Math.max(0.001,vhi-vlo));
+  const line=pts.map(p=>`${i2(X(p.d))},${i2(Y(p.v))}`).join(' ');
+  const avgY=i2(Y(series.avg));
+  const ticks=[0,dmax/2,dmax].map(d=>`<text x="${i2(X(d))}" y="${H-5}" font-size="9" text-anchor="middle" fill="#8b98a5">${d.toFixed(1)}km</text>`).join('');
+  const grid=[vlo,(vlo+vhi)/2,vhi].map(v=>`<line x1="${pl}" x2="${W-pr}" y1="${i2(Y(v))}" y2="${i2(Y(v))}" stroke="#e6eaee" stroke-width="0.7"/>`
+    +`<text x="${pl-4}" y="${i2(Y(v))+3}" font-size="9" text-anchor="end" fill="#8b98a5">${v.toFixed(0)}</text>`).join('');
+  const unit=(field&&field.median)
+    ? `<div style="font-size:10.5px;color:var(--muted);margin-top:2px">平台逐点 speed 字段 ${field.min}~${field.max}（中位 ${field.median}）· 上图按里程/时间算，单位 公里/时</div>`
+    : '';
+  box.innerHTML=`<div style="display:flex;justify-content:space-between;align-items:baseline;font-size:11.5px;color:var(--muted);margin-bottom:2px">
+      <span>速度曲线（公里/时）</span><span>均速 <b style="color:var(--fg)">${series.avg.toFixed(1)}</b></span></div>
+    <svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block">
+      ${grid}
+      <line x1="${pl}" x2="${W-pr}" y1="${avgY}" y2="${avgY}" stroke="#2e9b64" stroke-dasharray="4 3" stroke-width="1"/>
+      <polyline points="${line}" fill="none" stroke="#f4633f" stroke-width="1.4" stroke-linejoin="round"/>
+      ${ticks}
+    </svg>${unit}`;
+}
+function i2(v){return Math.round(v*10)/10;}
+
+/* 逐点步频（步/分）：用累计步数 runStep 除以时间算。
+   平台是 2 秒一个点、步数只存整数，所以逐点步频只能落在 30 spm 的整数档上
+   （150 / 120 …），直接画是一排竖线；这里按 10 秒窗口滑一遍，才看得出"越跑越快还是越跑越慢"。
+   注意：窗口值不能当"平均步频"用，平均用整场步数 ÷ 整场时间（见 cad.avg）。 */
+function recordCadenceSeries(r){
+  const rows=(r.pointsList||[]).map(p=>({m:Number(p.runMileage),t:Number(p.runTime),s:Number(p.runStep)}))
+    .filter(p=>Number.isFinite(p.m)&&Number.isFinite(p.t)&&Number.isFinite(p.s));
+  const pts=[];
+  if(rows.length>2){
+    const steps=rows[rows.length-1].s-rows[0].s;
+    const span=rows[rows.length-1].t-rows[0].t;
+    let j=0;
+    for(let i=0;i<rows.length;i++){
+      if(j<i)j=i;
+      while(j+1<rows.length&&rows[j+1].t-rows[i].t<10)j++;
+      const dt=rows[j].t-rows[i].t,ds=rows[j].s-rows[i].s;
+      if(dt<8||j<=i||ds<=0)continue;
+      pts.push({d:rows[j].m/1000,c:ds/(dt/60)});
+    }
+    const cmax=pts.length?Math.max(...pts.map(p=>p.c)):0;
+    const cmin=pts.length?Math.min(...pts.map(p=>p.c)):0;
+    return {pts,avg:span>0&&steps>0?steps/(span/60):0,cmax,cmin,steps,span};
+  }
+  return {pts:[],avg:0,cmax:0,cmin:0,steps:0,span:0};
+}
+function renderCadenceChart(r,cad){
+  const box=$('dt-cadchart');if(!box)return;
+  const pts=cad.pts||[];
+  if(pts.length<3){
+    box.innerHTML='<div class="empty-tip" style="position:static;padding:6px 0">该记录没有足够的步数点，画不出步频曲线</div>';
+    return;
+  }
+  const W=600,H=110,pl=34,pr=8,pt=10,pb=18;
+  const dmax=pts[pts.length-1].d||1;
+  const chi=Math.max(cad.cmax,cad.avg*1.08),clo=Math.max(0,Math.min(cad.cmin,cad.avg*0.88));
+  const X=d=>pl+(W-pl-pr)*(d/dmax);
+  const Y=c=>pt+(H-pt-pb)*(1-(c-clo)/Math.max(0.001,chi-clo));
+  const line=pts.map(p=>`${i2(X(p.d))},${i2(Y(p.c))}`).join(' ');
+  const avgY=i2(Y(cad.avg));
+  const ticks=[0,dmax/2,dmax].map(d=>`<text x="${i2(X(d))}" y="${H-5}" font-size="9" text-anchor="middle" fill="#8b98a5">${d.toFixed(1)}km</text>`).join('');
+  const grid=[clo,(clo+chi)/2,chi].map(c=>`<line x1="${pl}" x2="${W-pr}" y1="${i2(Y(c))}" y2="${i2(Y(c))}" stroke="#e6eaee" stroke-width="0.7"/>`
+    +`<text x="${pl-4}" y="${i2(Y(c))+3}" font-size="9" text-anchor="end" fill="#8b98a5">${c.toFixed(0)}</text>`).join('');
+  box.innerHTML=`<div style="display:flex;justify-content:space-between;align-items:baseline;font-size:11.5px;color:var(--muted);margin-bottom:2px">
+      <span>步频曲线（步/分）</span><span>平均 <b style="color:var(--fg)">${cad.avg.toFixed(0)}</b></span></div>
+    <svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block">
+      ${grid}
+      <line x1="${pl}" x2="${W-pr}" y1="${avgY}" y2="${avgY}" stroke="#2e9b64" stroke-dasharray="4 3" stroke-width="1"/>
+      <polyline points="${line}" fill="none" stroke="#e0632c" stroke-width="1.4" stroke-linejoin="round"/>
+      ${ticks}
+    </svg>
+    <div style="font-size:10.5px;color:var(--muted);margin-top:2px">平台按 2 秒整数打点，逐点步频是 150/120 这种阶梯；上图用 10 秒窗口平滑，平均步频按整场步数÷时间算</div>`;
+}
+async function renderDetailMap(r,series){
   const box=$('dt-map-box');
   try{await loadAMap();}catch(e){mapErr(box,e.message);return;}
   mapClear(box);
   if(!dtMap)dtMap=new AMap.Map('dt-map-box',{zoom:17,mapStyle:'amap://styles/light'});
   if(dtOverlays.length){dtMap.remove(dtOverlays);dtOverlays=[];}
-  const pts=(r.pointsList||[]).map(p=>{const[lng,lat]=String(p.point).split(',').map(Number);return{lng,lat,sp:Number(p.speed)||0};}).filter(p=>Number.isFinite(p.lng)&&Number.isFinite(p.lat));
+  const pts=(r.pointsList||[]).map(p=>{const[lng,lat]=String(p.point).split(',').map(Number);
+    return{lng,lat,m:Number(p.runMileage),t:Number(p.runTime)};})
+    .filter(p=>Number.isFinite(p.lng)&&Number.isFinite(p.lat));
   if(pts.length<2){mapErr(box,'该记录无 GPS 轨迹点');return;}
-  const sps=pts.map(p=>p.sp);const mn=Math.min(...sps),mx=Math.max(...sps);
+  // 颜色也按"里程/时间"算出来的速度上：绿=快、红=慢。
+  // 但逐段上色会出问题：我们上报的速度带 ±7% 抖动和 1% 尖峰，相邻几段一红一绿地交替，
+  // 整条轨迹看起来就是"花花绿绿的一团乱线"。所以先按 ±4 段（约 ±18 米）平滑，
+  // 再把色阶粗分成 6 档——同一段路同一个颜色，才像手机 App 那种"渐变线"。
+  const sps=[];
+  for(let i=1;i<pts.length;i++){
+    const dm=pts[i].m-pts[i-1].m,dt=pts[i].t-pts[i-1].t;
+    sps.push(dt>0&&dm>0?3.6*dm/dt:null);
+  }
+  const sm=[];
+  for(let i=0;i<sps.length;i++){
+    let sum=0,n=0;
+    for(let k=Math.max(0,i-4);k<=Math.min(sps.length-1,i+4);k++){
+      const v=sps[k];
+      if(v!=null&&v>0){sum+=v;n++;}
+    }
+    sm.push(n?sum/n:(sps[i]!=null&&sps[i]>0?sps[i]:series.avg));
+  }
+  const valid=sm.filter(v=>v>0);
+  const mn=valid.length?Math.min(...valid):0,mx=valid.length?Math.max(...valid):1;
   const ov=[];
   for(let i=1;i<pts.length;i++){
-    ov.push(new AMap.Polyline({path:[[pts[i-1].lng,pts[i-1].lat],[pts[i].lng,pts[i].lat]],strokeColor:speedColor(pts[i].sp,mn,mx),strokeWeight:5,lineJoin:'round',bubble:true}));
+    const raw=sm[i-1]!=null?sm[i-1]:series.avg;
+    const t=mx>mn?Math.min(Math.max((raw-mn)/(mx-mn),0),1):.5;
+    const v=mn+(mx-mn)*(Math.round(t*5)/5);        // 6 档色阶，避免逐段跳色
+    ov.push(new AMap.Polyline({path:[[pts[i-1].lng,pts[i-1].lat],[pts[i].lng,pts[i].lat]],strokeColor:speedColor(v,mn,mx),strokeWeight:6,lineJoin:'round',lineCap:'round',bubble:true}));
   }
   const first=pts[0],last=pts[pts.length-1];
   const flag=(p,txt)=>new AMap.Marker({position:[p.lng,p.lat],content:`<div style="background:#16283a;color:#fff;font:700 11px sans-serif;padding:3px 7px;border-radius:6px">${txt}</div>`,offset:new AMap.Pixel(-12,-12),bubble:true});
@@ -1043,8 +1631,11 @@ function updateFaceHint(){
   if(need){h.className='set-hint';h.textContent='当前账号存在需要刷脸的跑区。提交时不固定某一张：每个抽查点各从下方照片里随机取一张。';}
   else{h.className='set-hint warn';h.textContent='提示：当前账号所有跑区均无需刷脸。仍可添加照片，学校一旦要求人脸会自动从下方照片逐次随机取。';}
 }
-async function renderFaces(){
-  const box=$('fthumbs');
+/* 首页提交前要判断"有没有人脸照片"，别等用户进过设置页才准 */
+async function refreshFaceCount(){
+  try{const r=await call('face_list');faceCount=(r&&r.photos?r.photos.length:0);}catch(e){}
+}
+async function renderFaces(){  const box=$('fthumbs');
   let photos=[];
   try{photos=(await call('face_list')).photos||[];}catch(e){}
   faceCount=photos.length;
@@ -1120,6 +1711,7 @@ $('btn-open-draw').addEventListener('click',()=>{
 });
 $('btn-draw-back').addEventListener('click',()=>show('set'));
 async function initDrawView(){
+  refreshRouteHealth();
   const areas=session?.run_areas||[];
   if(!$('dr-area').value&&areas.length)$('dr-area').value='0';
   if(areas.length&&(!drMap||!drFenceLoaded()))await drawFence();
@@ -1224,8 +1816,10 @@ $('btn-dr-save').addEventListener('click',async()=>{
 function fillSettings(){
   $('set-amap-key').value=cfg.amap_key||'';
   $('set-amap-sec').value=cfg.amap_security||'';
-  renderFaces();updateFaceHint();fillVersion();
-  if(session)$('set-account').innerHTML=`<b>${esc(session.realName||session.user)}</b>（${esc(session.user)}）<br>学校编码 ${esc(session.school_code)} · 跑区 ${(session.run_areas||[]).length} 个`;
+  renderFaces();updateFaceHint();fillVersion();applyTheme();loadPlan(true);loadRunOptions(true);
+  if(session)$('set-account').innerHTML=`<b>${esc(session.realName||session.user)}</b>（${esc(session.user)}）<br>`
+    +`学校编码 ${esc(session.school_code)} · 跑区 ${(session.run_areas||[]).length} 个<br>`
+    +`设备 ${esc(session.device_name||'—')} · ID ${esc(String(session.uuid||'').slice(0,10))}…`;
   else $('set-account').textContent='未登录';
 }
 $('btn-save-set').addEventListener('click',async()=>{
@@ -1277,6 +1871,53 @@ function saveDeviceName(v){
   if(v.length>64||/[<>"]/.test(v)){$('login-err').textContent='设备名不合法：不超过 64 字符、不能含 < > "';return false;}
   localStorage.setItem(LS.device,v);$('login-err').textContent='';return true;
 }
+
+/* ── 登录页自定义设备 ID（deviceId，64 位十六进制） ── */
+const UUID_RE=/^[0-9a-f]{64}$/i;
+function uuidValue(){return ($('in-uuid').value||'').replace(/\s+/g,'');}
+function savedUuid(){return localStorage.getItem(LS.uuid)||'';}
+function currentUuid(){return uuidValue()||savedUuid();}
+function uuidHint(text,cls){const el=$('uuid-hint');el.textContent=text;el.className='uuid-hint'+(cls?' '+cls:'');}
+function refreshUuidToggle(){
+  const v=currentUuid(),btn=$('btn-uuid-toggle');
+  btn.classList.toggle('set',!!v);
+  btn.textContent=v?`设备 ID：${v.slice(0,8)}…${v.slice(-4)}（点开修改） ›`:'设备 ID：自动生成 ›';
+}
+function applyUuidInput(){
+  const v=uuidValue();
+  if(!v){
+    localStorage.removeItem(LS.uuid);
+    uuidHint('留空 = 登录时自动生成一个 64 位设备 ID。');
+    refreshUuidToggle();return true;
+  }
+  if(!UUID_RE.test(v)){
+    uuidHint(`格式不对：需要 64 位十六进制（0-9a-f），当前 ${v.length} 位。`,'err');
+    refreshUuidToggle();return false;
+  }
+  localStorage.setItem(LS.uuid,v.toLowerCase());
+  uuidHint('已记住：登录和之后的活动都按这台设备提交。','ok');
+  refreshUuidToggle();return true;
+}
+$('btn-uuid-toggle').addEventListener('click',()=>{
+  const row=$('uuid-row');
+  row.hidden=!row.hidden;
+  if(!row.hidden){
+    $('in-uuid').value=savedUuid();
+    applyUuidInput();
+    $('in-uuid').focus();
+    $('in-uuid').scrollIntoView({block:'nearest'});
+  }
+});
+$('in-uuid').addEventListener('input',applyUuidInput);
+$('in-uuid').addEventListener('paste',()=>setTimeout(applyUuidInput,0));
+$('btn-uuid-gen').addEventListener('click',async()=>{
+  try{
+    const r=await call('device_uuid');
+    $('in-uuid').value=r.uuid||'';
+    applyUuidInput();
+  }catch(e){uuidHint('生成失败：'+e.message,'err');}
+});
+
 async function loadDevices(){
   let models=[];
   try{models=(await call('device_models')).models||[];}catch(e){}
@@ -1286,6 +1927,7 @@ async function loadDevices(){
   sel.innerHTML=opt('','随机设备（默认）')+models.map(m=>opt(m,m)).join('')+opt(DEVICE_CUSTOM,'自定义…');
   $('device-custom-row').hidden=target!==DEVICE_CUSTOM;
   if(target===DEVICE_CUSTOM)$('in-device-custom').value=saved;
+  refreshUuidToggle();
 }
 $('sel-device').addEventListener('change',()=>{
   const v=$('sel-device').value;
@@ -1293,9 +1935,360 @@ $('sel-device').addEventListener('change',()=>{
   $('device-custom-row').hidden=true;saveDeviceName(v);
 });
 $('in-device-custom').addEventListener('input',()=>{saveDeviceName($('in-device-custom').value.trim());});
-$('btn-logout').addEventListener('click',()=>{
+$('btn-logout').addEventListener('click',async()=>{
+  try{await call('plan_forget');}catch(e){}
   clearSession();localStorage.removeItem(LS.acct);location.reload();
 });
+
+/* ── 跑步参数：配速 / 步频 / 步幅 + 拟真风格 ── */
+let runOpts=null;
+const RUN_OPT_DEFAULT={
+  pace_range_min_per_km:[6.8,8.2],
+  cadence_range_spm:[132,150],
+  stride_range_m:[0.92,1.02],
+  // 与 track_gen.DEFAULT_STYLE 保持一致：起跑快、一路变慢、中段几次短暂提速、约一半处走一段
+  style:{lap_drift_pct:0.5,speed_jitter_pct:5,fatigue_dip_pct:55,finish_kick_pct:0,
+         cadence_swing_pct:8,
+         path_shift_m:4.5,path_wobble_m:1.8,gps_noise_m:1.3,
+         point_noise_pct:7,glitch_pct:1.2,walk_chance_pct:90}
+};
+function runOptNote(html,cls){const el=$('run-opt-state');el.innerHTML=html||'—';el.className='set-info'+(cls?' '+cls:'');}
+function fillRunOptions(o,note){
+  if(!o)return;
+  runOpts=o;
+  const p=o.pace_range_min_per_km||RUN_OPT_DEFAULT.pace_range_min_per_km;
+  const c=o.cadence_range_spm||RUN_OPT_DEFAULT.cadence_range_spm;
+  const s=o.stride_range_m||RUN_OPT_DEFAULT.stride_range_m;
+  const st=o.style||{};
+  $('ro-pace-min').value=p[0];$('ro-pace-max').value=p[1];
+  $('ro-cad-min').value=c[0];$('ro-cad-max').value=c[1];
+  $('ro-stride-min').value=s[0];$('ro-stride-max').value=s[1];
+  $('ro-drift').value=st.lap_drift_pct??RUN_OPT_DEFAULT.style.lap_drift_pct;
+  $('ro-jitter').value=st.speed_jitter_pct??RUN_OPT_DEFAULT.style.speed_jitter_pct;
+  $('ro-dip').value=st.fatigue_dip_pct??RUN_OPT_DEFAULT.style.fatigue_dip_pct;
+  $('ro-kick').value=st.finish_kick_pct??RUN_OPT_DEFAULT.style.finish_kick_pct;
+  if($('ro-cadswing'))$('ro-cadswing').value=st.cadence_swing_pct??RUN_OPT_DEFAULT.style.cadence_swing_pct;
+  $('ro-shift').value=st.path_shift_m??RUN_OPT_DEFAULT.style.path_shift_m;
+  $('ro-wobble').value=st.path_wobble_m??RUN_OPT_DEFAULT.style.path_wobble_m;
+  if($('ro-gps'))$('ro-gps').value=st.gps_noise_m??RUN_OPT_DEFAULT.style.gps_noise_m;
+  if($('ro-pnoise'))$('ro-pnoise').value=st.point_noise_pct??RUN_OPT_DEFAULT.style.point_noise_pct;
+  if($('ro-glitch'))$('ro-glitch').value=st.glitch_pct??RUN_OPT_DEFAULT.style.glitch_pct;
+  if($('ro-walk'))$('ro-walk').value=st.walk_chance_pct??RUN_OPT_DEFAULT.style.walk_chance_pct;
+  runOptNote(`配速 <b>${esc(p[0])}–${esc(p[1])}</b> min/km · 步频 <b>${esc(c[0])}–${esc(c[1])}</b> spm · `
+    +`步幅 <b>${esc(s[0])}–${esc(s[1])}</b> 米<br>圈间掉速 ${esc(st.lap_drift_pct??'—')}% · 浮动 ${esc(st.speed_jitter_pct??'—')}% · `
+    +`全程掉速 ${esc(st.fatigue_dip_pct??'—')}% · 冲刺 ${esc(st.finish_kick_pct??'—')}%<br>`
+    +`路径 偏移 ${esc(st.path_shift_m??'—')} 米 / 摆动 ${esc(st.path_wobble_m??'—')} 米 / GPS 噪声 ${esc(st.gps_noise_m??'—')} 米`
+    +`<br>曲线手感 逐点抖动 ${esc(st.point_noise_pct??'—')}% · 尖峰 ${esc(st.glitch_pct??'—')}% · 走一段 ${esc(st.walk_chance_pct??'—')}%`
+    +(note?`<br><span style="color:var(--ok)">${esc(note)}</span>`:''));
+}
+function readRunOptions(){
+  const num=id=>{const v=($(id).value||'').trim();return v===''?null:v;};
+  return {
+    pace_range_min_per_km:[num('ro-pace-min'),num('ro-pace-max')],
+    cadence_range_spm:[num('ro-cad-min'),num('ro-cad-max')],
+    stride_range_m:[num('ro-stride-min'),num('ro-stride-max')],
+    style:{
+      lap_drift_pct:num('ro-drift'),speed_jitter_pct:num('ro-jitter'),
+      fatigue_dip_pct:num('ro-dip'),finish_kick_pct:num('ro-kick'),
+    cadence_swing_pct:num('ro-cadswing'),
+      path_shift_m:num('ro-shift'),path_wobble_m:num('ro-wobble'),
+      point_noise_pct:num('ro-pnoise'),glitch_pct:num('ro-glitch'),
+      walk_chance_pct:num('ro-walk'),
+      gps_noise_m:num('ro-gps')??((runOpts&&runOpts.style&&runOpts.style.gps_noise_m)||RUN_OPT_DEFAULT.style.gps_noise_m)
+    }
+  };
+}
+async function loadRunOptions(fill){
+  try{const o=await call('run_options_get');if(fill)fillRunOptions(o);else runOpts=o;}
+  catch(e){if(fill)runOptNote('读取失败：'+esc(e.message));}
+}
+$('btn-run-opt-save').addEventListener('click',async()=>{
+  const btn=$('btn-run-opt-save');btn.disabled=true;btn.textContent='保存中…';
+  try{
+    const o=await call('run_options_save',readRunOptions());
+    fillRunOptions(o,'已保存，下一次跑步就按这套参数生成。');
+  }catch(e){runOptNote('保存失败：'+esc(e.message),'err');}
+  finally{btn.disabled=false;btn.textContent='保存参数';}
+});
+$('btn-run-opt-reset').addEventListener('click',async()=>{
+  const btn=$('btn-run-opt-reset');btn.disabled=true;btn.textContent='恢复中…';
+  try{
+    const o=await call('run_options_save',RUN_OPT_DEFAULT);
+    fillRunOptions(o,'已恢复默认参数。');
+  }catch(e){runOptNote('恢复失败：'+esc(e.message),'err');}
+  finally{btn.disabled=false;btn.textContent='恢复默认';}
+});
+
+/* ── 跑前自检：本机生成一次，按平台口径逐项核对 ── */
+function preflightAreaName(){
+  const idx=Number($('sel-area').value);
+  const areas=(session&&session.run_areas)||[];
+  return (Number.isFinite(idx)&&areas[idx]&&areas[idx].raName)||'';
+}
+function renderPreflight(r){
+  const box=$('preflight-state');
+  if(!r){box.textContent='—';return;}
+  const checks=r.checks||[], bad=checks.filter(c=>!c.ok);
+  const m=r.metrics||{};
+  const head=r.ok
+    ? '<div style="color:var(--ok)"><b>全部通过</b> · 配速 '+esc(m.avg_pace_min_per_km)
+      +' · 步频 '+esc(m.avg_cadence_spm)+' · 步幅 '+esc(m.avg_stride_m)+' 米</div>'
+    : '<div style="color:var(--err)"><b>'+bad.length+' 项没过</b> · 先改参数再提交</div>';
+  box.innerHTML=head+checks.map(c=>'<div>'+(c.ok?'✓':'✗')+' '+esc(c.label)
+    +(c.detail?'<span style="opacity:.7"> · '+esc(c.detail)+'</span>':'')+'</div>').join('');
+}
+if($('btn-preflight')){
+  $('btn-preflight').addEventListener('click',async()=>{
+    const btn=$('btn-preflight');btn.disabled=true;btn.textContent='自检中…';
+    $('preflight-state').textContent='正在本机生成一次并核对…';
+    try{
+      const code=(session&&session.school_code)||'';
+      if(!code)throw Error('先登录，才知道用哪个学校的跑区');
+      const dist=Math.round(Number($('in-dist').value)||2000);
+      const r=await call('preflight',{school_code:code,ra_name:preflightAreaName(),distance:dist});
+      renderPreflight(r);
+    }catch(e){$('preflight-state').textContent='自检失败：'+e.message;}
+    finally{btn.disabled=false;btn.textContent='跑前自检（本机生成一次，不发包）';}
+  });
+}
+
+/* ── 用真实记录校准（走线幅度 / GPS 噪声） ── */
+let calibStyle=null, calibGait=null;
+async function calibFromRecord(){
+  const box=$('calib-state'), btn=$('btn-calib-record');
+  if(!session){box.textContent='先登录再校准';return;}
+  btn.disabled=true;btn.textContent='读取中…';
+  try{
+    const body=sportBody();
+    const list=await call('record_list',body);
+    const rows=(list&&list.records)||[];
+    if(!rows.length)throw Error('平台没有返回运动记录');
+    // 后端回的是摊平后的行（record_id / when / km），这里兼容两种写法
+    const recId=r=>r.record_id||r.id||r.recordId||'';
+    const recWhen=r=>r.when||r.endTime||r.recordEndTime||r.recordStartTime||'';
+    const recKm=r=>(r.km!=null?r.km:r.recordMileage);
+    rows.sort((a,b)=>String(recWhen(b)).localeCompare(String(recWhen(a))));
+    const rec=rows[0];
+    const rid=recId(rec);
+    if(!rid)throw Error('这条记录没有 id，取不到详情');
+    const out=await call('record_import',{...body,record_id:rid,table_name:list.table_name||'',ra_name:'我的真实记录'});
+    const r=(out&&out.report)||{}, sug=((out&&out.suggestion)||{}).suggested||null;
+    calibStyle=sug;
+    calibGait={pace:Number(r.pace_min_per_km), cadence:Number(r.cadence_spm)};
+    const tx=r.texture||{};
+    const lines=[
+      '记录：'+esc(recWhen(rec))+(recKm(rec)!=null?(' · '+esc(recKm(rec))+' km'):''),
+      '实测：配速 '+r.pace_min_per_km+' · 步频 '+r.cadence_spm+' · 点数 '+r.points,
+      '圈间间距：p50 '+r.gap_p50_m+' m / p95 '+r.gap_p95_m+' m',
+      (tx.spm_median?('速度手感：中位 '+tx.spm_median+' · 均值 '+tx.spm_mean+' · 最高 '+tx.spm_max
+        +' km/h · 逐点抖动 '+tx.jitter_pct+'% · 尖峰占 '+tx.spike_pct+'%'):''),
+      sug?('建议：路径偏移 '+sug.path_shift_m+' m · 摆动 '+sug.path_wobble_m+' m · GPS 噪声 '+sug.gps_noise_m+' m'
+        +(sug.point_noise_pct!=null?(' · 逐点抖动 '+sug.point_noise_pct+'% · 尖峰 '+sug.glitch_pct+'%'):''))
+         :'这条记录圈数太少，给不出走线建议',
+      (Number.isFinite(calibGait.pace)&&calibGait.pace>0)
+        ?'跑姿建议：配速 '+(calibGait.pace*0.95).toFixed(2)+'–'+(calibGait.pace*1.06).toFixed(2)
+         +' min/km · 步频 '+Math.round(calibGait.cadence*0.95)+'–'+Math.round(calibGait.cadence*1.05)+' spm'
+        :''
+    ].filter(Boolean);
+    box.innerHTML=lines.map(x=>'<div>'+x+'</div>').join('');
+    $('btn-calib-apply').disabled=!(sug||(Number.isFinite(calibGait.pace)&&calibGait.pace>0));
+  }catch(e){
+    box.textContent='校准失败：'+e.message;
+  }finally{
+    btn.disabled=false;btn.textContent='用真机记录校准';
+  }
+}
+if($('btn-calib-record')){
+  $('btn-calib-record').addEventListener('click',calibFromRecord);
+  $('btn-calib-apply').addEventListener('click',async()=>{
+    if(!calibStyle&&!calibGait)return;
+    const btn=$('btn-calib-apply');btn.disabled=true;btn.textContent='保存中…';
+    try{
+      const cur=readRunOptions();
+      if(calibStyle)cur.style=Object.assign({},cur.style,calibStyle);
+      // 顺手把配速/步频也按这次真实记录校准：以后每次生成都贴着自己的跑姿
+      const pa=Number(calibGait&&calibGait.pace), ca=Number(calibGait&&calibGait.cadence);
+      if(Number.isFinite(pa)&&pa>0)cur.pace_range_min_per_km=[+(pa*0.95).toFixed(2),+(pa*1.06).toFixed(2)];
+      if(Number.isFinite(ca)&&ca>0)cur.cadence_range_spm=[Math.round(ca*0.95),Math.round(ca*1.05)];
+      const saved=await call('run_options_save',cur);
+      fillRunOptions(saved,'已按真实记录校准并保存。');
+      $('calib-state').textContent='已应用：'
+        +(calibStyle?('路径偏移 '+calibStyle.path_shift_m+' m · 摆动 '+calibStyle.path_wobble_m+' m · GPS 噪声 '+calibStyle.gps_noise_m+' m '):'')
+        +(Number.isFinite(pa)&&pa>0?('· 配速 '+saved.pace_range_min_per_km.join('–')+' · 步频 '+saved.cadence_range_spm.join('–')):'');
+    }catch(e){$('calib-state').textContent='应用失败：'+e.message;}
+    finally{btn.disabled=false;btn.textContent='应用建议';}
+  });
+}
+
+/* ── 自动跑步计划 ── */
+let planState=null,planTimer=null;
+const PLAN_TIP={
+  daily:'每天在下面的时刻各跑一次。',
+  quota:'按平台（或下面自填的）目标次数自动补跑，达标后不再触发。',
+  catchup:'连续补 N 次，两次之间隔够「间隔」，补满自动关闭。'
+};
+function planMsg(html,cls){const el=$('plan-state');el.innerHTML=html||'—';el.className='set-info'+(cls?' '+cls:'');}
+function planSwitchUi(mode){
+  $('plan-mode-tip').textContent=PLAN_TIP[mode]||PLAN_TIP.daily;
+  $('plan-times-row').hidden=mode!=='daily';
+  $('plan-weekdays-row').hidden=mode!=='daily';
+  $('plan-target-row').hidden=mode!=='quota';
+  $('plan-catchup-row').hidden=mode!=='catchup';
+}
+function planFillAreas(){
+  const areas=(session?.run_areas||[]).map(a=>a.raName||'').filter(Boolean);
+  const cur=(planState&&planState.ra_name)||'';
+  const sel=$('sel-plan-area');
+  sel.innerHTML='<option value="">第一个跑区</option>'+areas.map(n=>`<option value="${esc(n)}">${esc(n)}</option>`).join('');
+  sel.value=areas.indexOf(cur)>=0?cur:'';
+  sel.dispatchEvent(new Event('change',{bubbles:true}));
+}
+function fillPlan(){
+  if(!planState){planMsg('还没有读到计划状态');return;}
+  const p=planState;
+  $('plan-enabled').checked=!!p.enabled;
+  $('plan-fast').checked=!!p.fast;
+  if($('plan-relogin'))$('plan-relogin').checked=!!p.auto_relogin;
+  $('plan-times').value=(p.times||[]).join(',');
+  $('plan-weekdays').value=(p.weekdays||[]).join(',');
+  $('plan-target').value=p.target_count||'';
+  $('plan-catchup').value=p.catchup_count||'';
+  $('plan-distance').value=p.distance||'';
+  $('plan-maxday').value=p.max_per_day||'';
+  $('plan-gap').value=(p.min_gap_minutes===0?0:(p.min_gap_minutes||''));
+  const modeSel=$('sel-plan-mode');
+  modeSel.value=PLAN_TIP[p.mode]?p.mode:'daily';
+  modeSel.dispatchEvent(new Event('change',{bubbles:true}));
+  planSwitchUi(modeSel.value);
+  planFillAreas();
+  renderPlan();
+}
+function renderPlan(){
+  const p=planState;if(!p)return;
+  const bits=[p.enabled?'已开启':'已关闭',p.mode_label||p.mode];
+  if(p.mode==='daily')bits.push('时刻 '+(p.times||[]).join('/'));
+  if(p.mode==='quota')bits.push(p.target?('目标 '+p.target+' 次'):'目标读平台');
+  if(p.mode==='catchup')bits.push(`补跑 ${p.catchup_done}/${p.catchup_count}`);
+  bits.push(`今天 ${p.today_count}/${p.max_per_day} 次`);
+  if(p.running)bits.push('正在跑');
+  else if(p.holding)bits.push('冷却中');
+  const rows=[esc(bits.join(' · ')),'下次：'+esc(p.next_at||'—')];
+  if(p.last&&p.last.at)rows.push(`${esc(p.last.at)} ${p.last.ok?'成功':'失败'}：${esc(p.last.msg||'')}`);
+  if(p.enabled&&!p.has_session)rows.push('⚠ 本机没有可用的登录态，计划不会执行');
+  planMsg(rows.map(x=>`<div>${x}</div>`).join(''));
+  const strip=$('plan-strip'),txt=$('plan-strip-text');
+  strip.hidden=false;
+  if(p.running)txt.innerHTML=`自动计划：执行中 · ${esc(p.progress||'提交中')}`;
+  else if(p.enabled)txt.innerHTML=`自动计划：<b>${esc(p.mode_label||p.mode)}</b> · 今天 <b>${p.today_count}/${p.max_per_day}</b> · 下次 <b>${esc(p.next_at)}</b>`;
+  else txt.textContent='自动计划：未开启（开启后到点自动提交跑步）';
+}
+async function loadPlan(fill){
+  try{ if(typeof refreshSilent==='function') refreshSilent(); }catch(e){}
+  try{ if(typeof refreshCredentials==='function') refreshCredentials(); }catch(e){}
+  if(!session){planMsg('登录后可用');$('plan-strip').hidden=true;return;}
+  try{planState=await call('plan_status');}
+  catch(e){if(fill)planMsg('读取失败：'+esc(e.message));return;}
+  if(fill)fillPlan();else renderPlan();
+}
+$('sel-plan-mode').addEventListener('change',()=>planSwitchUi($('sel-plan-mode').value));
+$('btn-plan-goto').addEventListener('click',()=>{
+  show('set');
+  setTimeout(()=>{const b=$('btn-plan-save');if(b)b.scrollIntoView({block:'center'});},140);
+});
+$('btn-plan-save').addEventListener('click',async()=>{
+  const btn=$('btn-plan-save');btn.disabled=true;btn.textContent='保存中…';
+  const payload={
+    enabled:$('plan-enabled').checked,
+    mode:$('sel-plan-mode').value,
+    times:$('plan-times').value.trim(),
+    weekdays:$('plan-weekdays').value.trim(),
+    target_count:$('plan-target').value.trim()||0,
+    catchup_count:$('plan-catchup').value.trim()||1,
+    distance:$('plan-distance').value.trim()||2000,
+    max_per_day:$('plan-maxday').value.trim()||2,
+    min_gap_minutes:$('plan-gap').value.trim()===''?90:$('plan-gap').value.trim(),
+    ra_name:$('sel-plan-area').value||'',
+    fast:$('plan-fast').checked,
+    auto_relogin:!!$('plan-relogin').checked
+  };
+  try{planState=await call('plan_save',payload);fillPlan();}
+  catch(e){planMsg('保存失败：'+esc(e.message));}
+  finally{btn.disabled=false;btn.textContent='保存计划';}
+});
+$('btn-plan-now').addEventListener('click',async()=>{
+  const btn=$('btn-plan-now');btn.disabled=true;btn.textContent='排队中…';
+  try{
+    const r=await call('plan_run_now');
+    planMsg(esc((r&&r.message)||'已排队'));
+    setTimeout(()=>loadPlan(false),1500);
+  }catch(e){planMsg('触发失败：'+esc(e.message));}
+  finally{btn.disabled=false;btn.textContent='立即跑一次';}
+});
+
+/* ── 本机文件：打开目录 / 导出 / 日志 ── */
+let pathsCache=null,lastLogDir='',lastExportDir='';
+function openPath(p){const w=window.pywebview;if(w&&w.openPath&&p)w.openPath(p);}
+async function ensurePaths(){
+  if(pathsCache)return pathsCache;
+  try{pathsCache=await call('paths');}catch(e){pathsCache=null;}
+  return pathsCache;
+}
+$('btn-open-data').addEventListener('click',async()=>{const p=await ensurePaths();if(p)openPath(p.data);});
+$('btn-open-exports').addEventListener('click',async()=>{const p=await ensurePaths();if(p)openPath(p.exports);});
+$('btn-log-open').addEventListener('click',async()=>{
+  const p=await ensurePaths();
+  openPath((p&&p.logs)||lastLogDir);
+});
+$('btn-log-load').addEventListener('click',async()=>{
+  const box=$('log-box'),head=$('log-head');
+  box.hidden=false;box.textContent='读取中…';head.hidden=true;
+  try{
+    const d=await call('logs_tail',{lines:200});
+    const lines=(d&&d.lines)||[];
+    box.textContent=lines.length?lines.join('\n'):((d&&d.message)||'（日志是空的）');
+    head.hidden=false;
+    $('log-file').textContent=(d&&d.file)||'logs/app.log';
+    $('log-size').textContent=((d&&d.total)?Math.round(d.total/1024)+' KB':'0 KB');
+    box.scrollTop=box.scrollHeight;
+    if(d&&d.dir)lastLogDir=d.dir;
+  }catch(e){box.textContent='读取失败：'+e.message;}
+});
+$('btn-export').addEventListener('click',async()=>{
+  if(!session)return;
+  const note=$('rec-note');note.className='task-note';note.textContent='导出中…';
+  try{
+    const r=await call('export_records',{...sportBody(),user:session.user,kind:'csv'});
+    lastExportDir=r.dir||'';
+    note.className='task-note';
+    note.innerHTML=`已导出 ${r.rows} 条（${esc((r.summary&&r.summary.total_km)??'—')} km）→ ${esc(r.path)}<br>点击这行打开所在文件夹`;
+  }catch(e){note.className='task-note err';note.textContent='导出失败：'+e.message;}
+});
+$('rec-note').addEventListener('click',()=>{if(lastExportDir)openPath(lastExportDir);});
+
+/* ── 外观（浅色 / 深色 / 跟随系统） ── */
+const THEME_LS='moli_theme';
+function themePref(){try{return localStorage.getItem(THEME_LS)||'auto';}catch(e){return 'auto';}}
+function applyTheme(){
+  const pref=themePref();
+  const sysDark=!!(window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches);
+  const dark=pref==='dark'||(pref==='auto'&&sysDark);
+  document.body.classList.toggle('dark',dark);
+  const buttons=document.querySelectorAll('#seg-theme button');
+  if(buttons.length)buttons.forEach(b=>b.classList.toggle('on',b.dataset.t===pref));
+  const h=$('theme-hint');
+  if(h)h.textContent={light:'浅色：默认配色。',dark:'深色：夜间不刺眼，只改界面配色。',
+    auto:'跟随系统：系统切到深色时自动跟着换。'}[pref]||'';
+}
+document.querySelectorAll('#seg-theme button').forEach(b=>b.addEventListener('click',()=>{
+  try{localStorage.setItem(THEME_LS,b.dataset.t);}catch(e){}
+  applyTheme();
+}));
+if(window.matchMedia){
+  try{window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change',()=>{
+    if(themePref()==='auto')applyTheme();
+  });}catch(e){}
+}
+applyTheme();
 
 /* ── 时钟 ── */
 function clock(){const d=new Date();$('sys-clock').textContent=String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0');}
@@ -1303,11 +2296,13 @@ clock();setInterval(clock,20000);
 
 /* ── 启动：自动登录刷新 ── */
 async function init(){
+  applyTheme();
   await pushStoredVersion();
   await checkConn();
   await migrateFaces();
   await loadSchools();
   await loadDevices();
+  if(!planTimer)planTimer=setInterval(()=>{if(session)loadPlan(false);},20000);
   const acct=JSON.parse(localStorage.getItem(LS.acct)||'null');
   if(!relogged&&acct&&acct.user&&acct.password){
     $('in-user').value=acct.user;$('in-pass').value=acct.password;
@@ -1315,7 +2310,7 @@ async function init(){
     try{await doLogin(acct.user,acct.password,acct.school_code,false);return;}
     catch(e){$('login-err').textContent='自动登录失败：'+e.message;}
   }else if(session&&!relogged){
-    try{await call('resume',{school_code:session.school_code,run_areas:session.run_areas||[]});}catch(e){}
+    try{await call('resume',{...session,run_areas:session.run_areas||[]});}catch(e){}
     applySession();show('home');
   }
 }

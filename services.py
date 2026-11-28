@@ -12,11 +12,14 @@ import re
 import string
 import time
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Optional, Tuple
 
 from pydantic import BaseModel, ConfigDict
+
+import track_gen
+import secure_store
 
 
 _LOG_DIR = Path(__file__).resolve().parent / "logs"
@@ -173,9 +176,11 @@ from upstream import (
     close_http_client,
     list_schools,
     creat_request_async,
+    crs_reocord_info_list,
     list_xn_year_xq_by_student_id,
     _endpoint,
 )
+from track_gen import normalize_style
 
 
 async def startup():
@@ -199,6 +204,24 @@ def gen_device_id() -> str:
             return hashlib.sha256(android_id.encode("utf-8")).hexdigest()
 
 
+_HEX64_RE = re.compile(r"^[0-9a-f]{64}$", re.IGNORECASE)
+
+
+def normalize_device_id(value: str | None) -> str:
+    """校验并规范化登录用的设备 ID（上游 header 里的 deviceId，64 位十六进制）。
+
+    留空返回 ""，由调用方决定是否现场生成；给了但不合格式就直接报错，
+    免得把一个攒不出来的 header 发上去、换来一句看不懂的上游异常。
+    """
+    text = (value or "").strip()
+    if not text:
+        return ""
+    if not _HEX64_RE.match(text):
+        hint = "（这是 32 位，看起来像 md5）" if len(text) == 32 else f"（收到 {len(text)} 位）"
+        raise AppError(f"设备 ID 格式不对：应为 64 位十六进制 0-9a-f{hint}")
+    return text.lower()
+
+
 def gen_user_id() -> str:
     return "".join(random.choices(string.ascii_letters + string.digits, k=6))
 
@@ -219,7 +242,88 @@ def _login_token_or_raise(raw) -> str:
 
 async def _mark_task(task_id: str, status: str, result: str):
     if task_id in _tasks:
-        _tasks[task_id].update(status=status, result=result)
+        _tasks[task_id].update(status=status, result=result, updated_at=datetime.now())
+
+
+def api_route_health() -> dict:
+    """检查本机所有轨迹有没有"窄口/自交"——那种地方所有圈都会挤成一束。"""
+    root = Path(track_gen.DEFAULT_TRACKS_DIR)
+    bad: list[dict] = []
+    if root.is_dir():
+        for path in sorted(root.glob("*/*.json")):
+            try:
+                pts = track_gen.load_track_points_from_json(str(path))
+                if len(pts) < 8:
+                    continue
+                closed, _ = track_gen.prepare_route_points(pts, route_mode="auto")
+            except Exception:      # noqa: BLE001 - 坏文件跳过，不让它拖垮界面
+                continue
+            defects = track_gen.analyze_route_defects(closed)
+            if defects:
+                bad.append({"school": path.parent.name, "name": path.stem,
+                            "defects": defects})
+    return {"tracks": bad}
+
+
+async def api_preflight(req: PreflightRequest) -> dict:
+    """跑前自检：用当前参数在本机生成一次，按平台口径逐项核对。
+
+    全程只读本地轨迹文件，不发任何请求——验证参数、跑区、成绩区间是不是自洽的，
+    比真跑一次再被平台判异常划算。
+    """
+    options = load_run_options()
+    distance = max(400, min(4500, int(req.distance or 2000)))
+    seed = int(req.seed) if req.seed is not None else random.randint(1, 2**31 - 1)
+    pace_range = tuple(options["pace_range_min_per_km"])
+    cadence_range = tuple(options["cadence_range_spm"])
+    stride_range = tuple(options["stride_range_m"])
+    try:
+        payloads = await asyncio.to_thread(
+            track_gen.generate_run_data,
+            target_distance=distance, record_id="preflight", user="preflight",
+            ra_name=req.ra_name or "", school_id=req.school_code,
+            pace_range_min_per_km=pace_range, cadence_range_spm=cadence_range,
+            stride_range=stride_range, random_seed=seed,
+            style=dict(options["style"]),
+        )
+    except FileNotFoundError as e:
+        raise AppError(f"先给这个学校画一条跑区轨迹再自检：{e}") from e
+    points = [point for batch in payloads for point in batch["cardPointList"]]
+    report = track_gen.preflight_report(
+        points, distance, pace_range, cadence_range, stride_range,
+    )
+    report.update({"seed": seed, "distance": distance, "ra_name": req.ra_name or ""})
+    logger.info(
+        "[/preflight] ok=%s 点数=%s 平均配速=%s 平均步频=%s 分段=%s",
+        report["ok"], report["metrics"].get("points"),
+        report["metrics"].get("avg_pace_min_per_km"),
+        report["metrics"].get("avg_cadence_spm"),
+        report["metrics"].get("km_paces"),
+    )
+    return report
+
+
+def _mark_progress(task_id: str, payload: dict) -> None:
+    """记下这一次跑步的进度：只更新本机任务表，供界面轮询读取。"""
+    row = _tasks.get(task_id)
+    if row is None:
+        return
+    try:
+        row["progress"] = dict(payload or {})
+        row["updated_at"] = datetime.now()
+    except Exception:  # noqa: BLE001 - 进度坏了不能影响跑步
+        pass
+
+
+def _prune_tasks(keep_minutes: int = 180) -> None:
+    """界面可以开一整天，跑完的任务表别无限长：三小时前的已结束任务清掉。"""
+    if len(_tasks) < 50:
+        return
+    cutoff = datetime.now() - timedelta(minutes=keep_minutes)
+    for tid in [t for t, row in _tasks.items()
+                if row.get("status") in ("done", "failed")
+                and row.get("updated_at", row.get("created_at")) < cutoff]:
+        _tasks.pop(tid, None)
 
 
 
@@ -229,6 +333,7 @@ class LoginRequest(BaseModel):
     school_code: str = "106"
     uuid: Optional[str] = None
     device_name: Optional[str] = None
+    remember: bool = False          # 勾了就本机加密存一份，供计划任务自动重登
 
 
 class YunRunRequest(BaseModel):
@@ -242,6 +347,8 @@ class YunRunRequest(BaseModel):
     target_distance: int
     pace_range_min_per_km: Optional[Tuple[float, float]] = None
     cadence_range_spm: Optional[Tuple[float, float]] = None
+    stride_range_m: Optional[Tuple[float, float]] = None
+    style: Optional[dict] = None      # 拟真风格，见 track_gen.DEFAULT_STYLE
     fast: Optional[bool] = None
     ra_name: str
     face_base64: Optional[str] = None
@@ -258,6 +365,15 @@ class TrackUploadRequest(BaseModel):
     school_code: str
     ra_name: str
     track: list
+
+
+class PreflightRequest(BaseModel):
+    """跑前自检：纯本机生成 + 核对，不发任何包。"""
+
+    school_code: str
+    ra_name: str = ""
+    distance: int = 2000
+    seed: Optional[int] = None
 
 
 class RunRecordDetailRequest(BaseModel):
@@ -283,8 +399,11 @@ async def api_login(req: LoginRequest):
         raise AppError(f"学校编码 {req.school_code} 不存在")
     school_url = school_info["schoolUrl"]
 
-    device_uuid = (req.uuid or "").strip() or gen_device_id()
+    provided_uuid = (req.uuid or "").strip()
+    device_uuid = normalize_device_id(req.uuid) or gen_device_id()
     device_name = (req.device_name or "").strip() or have_device_name()
+    if provided_uuid:
+        logger.info("[/login] 使用指定设备 ID %s…（共 %d 位）", device_uuid[:12], len(device_uuid))
     raw = await login(
         req.user, req.password, device_uuid, device_name,
         school_url=school_url, school_code=req.school_code,
@@ -312,6 +431,13 @@ async def api_login(req: LoginRequest):
 
     result["run_areas"] = run_areas
 
+    if req.remember:
+        # 给「自动重登」留凭据：DPAPI 加密后只对本机当前 Windows 用户可解
+        saved = secure_store.save(req.user, req.school_code, req.password)
+        result["credentials"] = saved
+        if not saved.get("saved"):
+            logger.warning("[/login] 凭据没保存成功：%s", saved.get("message"))
+
     logger.info("[/login] 完成 耗时=%.2fs user=%s", (datetime.now() - start).total_seconds(), req.user)
     return result
 
@@ -321,6 +447,15 @@ async def api_list_schools():
     所以"点开学校下拉"本身就是刷新时机。"""
     await refresh_school_cache()
     return {"schools": get_all_school_names(), "cache": school_cache_status()}
+
+
+async def api_credentials_status() -> dict:
+    """本机保存的凭据状态（给界面显示、给计划判断能不能自动重登）。"""
+    return secure_store.status()
+
+
+async def api_credentials_clear() -> dict:
+    return secure_store.clear()
 
 
 async def resolve_school_url(school_code: str) -> str:
@@ -342,8 +477,12 @@ async def _do_yun_run(task_id: str, user: str, kwargs: dict):
         "有" if kwargs.get("face_image_path") else "无",
     )
     await _mark_task(task_id, "running", _json.dumps(kwargs, ensure_ascii=False))
+
+    def _progress(payload: dict) -> None:
+        _mark_progress(task_id, payload)
+
     try:
-        result = await yun_run(**kwargs)
+        result = await yun_run(**kwargs, on_progress=_progress)
         # 没抛异常不代表成绩合格：finish 判不合格、或返回认不出来的，都记 failed
         if isinstance(result, dict) and not result.get("qualified", True):
             status, result_str = "failed", f"本次成绩不合格：{result.get('reason')}"
@@ -391,10 +530,45 @@ async def api_yun_run(req: YunRunRequest):
         user=req.user,
     )
     kwargs["preferred_ra_name"] = req.ra_name
+
+    def _pair(value) -> tuple[float, float]:
+        """上下限写反也照收（排一下序），但必须是大于 0 的有限数字。"""
+        try:
+            low, high = sorted((float(value[0]), float(value[1])))
+        except (TypeError, ValueError, IndexError) as e:
+            raise AppError(f"区间格式不对：{value}（需要两个数字）") from e
+        if not (0 < low <= high) or high == float("inf"):
+            raise AppError(f"区间必须是大于 0 的有限数字（收到 {value}）")
+        return (low, high)
+
     if req.pace_range_min_per_km is not None:
-        kwargs["pace_range_min_per_km"] = tuple(req.pace_range_min_per_km)
+        kwargs["pace_range_min_per_km"] = _pair(req.pace_range_min_per_km)
     if req.cadence_range_spm is not None:
-        kwargs["cadence_range_spm"] = tuple(req.cadence_range_spm)
+        kwargs["cadence_range_spm"] = _pair(req.cadence_range_spm)
+    if req.stride_range_m is not None:
+        kwargs["stride_range"] = _pair(req.stride_range_m)
+
+    # 拟真风格：本次请求没带就用「设置 → 跑步参数」里存的那份（界面/命令行/计划共用一套）；
+    # 只带了一部分就按本机那份补齐，日志里看到的就是最终生效的值
+    options = load_run_options()
+    style = req.style if req.style is not None else options["style"]
+    if style:
+        try:
+            kwargs["style"] = normalize_style({
+                **options["style"],
+                **{k: v for k, v in dict(style).items() if v is not None and v != ""},
+            })
+        except (TypeError, ValueError) as e:
+            raise AppError(f"拟真参数不合法：{e}")
+    else:
+        kwargs["style"] = dict(options["style"])
+    if "pace_range_min_per_km" not in kwargs:
+        kwargs["pace_range_min_per_km"] = _pair(options["pace_range_min_per_km"])
+    if "cadence_range_spm" not in kwargs:
+        kwargs["cadence_range_spm"] = _pair(options["cadence_range_spm"])
+    if "stride_range" not in kwargs:
+        kwargs["stride_range"] = _pair(options["stride_range_m"])
+
     if req.fast is not None:
         kwargs["fast"] = req.fast
     face_image_path = None
@@ -427,10 +601,12 @@ async def api_yun_run(req: YunRunRequest):
         logger.info("[/yun_run] 快速完成 耗时=%.2fs", (datetime.now() - start).total_seconds())
         return {"result": result}
     else:
+        _prune_tasks()
         task_id = str(uuid.uuid4())
         _tasks[task_id] = {
             "task_id": task_id, "user": req.user, "status": "pending",
-            "result": None, "created_at": datetime.now(), "updated_at": datetime.now(),
+            "result": None, "progress": {},          # 界面圆环读这个（纯本机数据，不额外发包）
+            "created_at": datetime.now(), "updated_at": datetime.now(),
         }
         _running_users.add(req.user)
         asyncio.create_task(_do_yun_run(task_id, req.user, kwargs))
@@ -490,8 +666,340 @@ async def api_run_record_detail(req: RunRecordDetailRequest):
     if not isinstance(content, dict) or content.get("code") != 200:
         msg = content.get("msg") if isinstance(content, dict) else None
         raise AppError(msg or "获取记录详情失败")
+    # 顺手统计平台逐点 speed 字段的量级：界面上要区分"这个字段是速度还是配速"，
+    # 也方便排查"手机曲线和我们画的不一致"这类问题（只读，不改平台数据）
+    try:
+        data = content.get("data") or {}
+        values = [float(p.get("speed")) for p in (data.get("pointsList") or [])
+                  if str(p.get("speed") or "").strip() not in ("", "None")]
+        if values:
+            values.sort()
+            content["speedField"] = {
+                "count": len(values),
+                "min": round(values[0], 2),
+                "median": round(values[len(values) // 2], 2),
+                "max": round(values[-1], 2),
+            }
+            logger.info("[/run_record_detail] 逐点 speed 字段 min=%s median=%s max=%s（共 %d 点）",
+                        content["speedField"]["min"], content["speedField"]["median"],
+                        content["speedField"]["max"], len(values))
+    except Exception:  # noqa: BLE001 - 统计失败不能挡住详情
+        pass
     logger.info("[/run_record_detail] 完成 耗时=%.2fs", (datetime.now() - start).total_seconds())
     return content
+
+
+# ── 用"我自己的真实记录"校准轨迹参数 ────────────────────────────────
+
+class RecordListRequest(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    school_code: str
+    token: str
+    uuid: str
+    device_name: str
+    table_name: str = ""
+
+
+class RecordImportRequest(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    school_code: str
+    token: str
+    uuid: str
+    device_name: str
+    record_id: str
+    table_name: str = ""
+    ra_name: str = ""
+    save_track: bool = True
+
+
+def _extract_points_from_record(content: Any) -> list[dict]:
+    """从记录详情里挖出点列表（不同学校字段名不一样，这里递归找）。"""
+    found: list[dict] = []
+
+    def walk(node: Any, depth: int = 0) -> None:
+        if depth > 6 or found:
+            return
+        if isinstance(node, dict):
+            for key in ("pointsList", "pointList", "runRecordDetails", "recordDetails", "points"):
+                items = node.get(key)
+                if isinstance(items, list) and items:
+                    parsed = []
+                    for item in items:
+                        if isinstance(item, dict) and "point" in item:
+                            try:
+                                lon, lat = (float(v) for v in str(item["point"]).split(","))
+                            except (TypeError, ValueError):
+                                continue
+                            parsed.append({
+                                "point": f"{lon},{lat}",
+                                "speed": item.get("speed", ""),
+                                "runStatus": "1",
+                                "runTime": item.get("runTime", ""),
+                                "runStep": item.get("runStep", ""),
+                                "runMileage": item.get("runMileage", ""),
+                                "isFence": item.get("isFence", "Y"),
+                            })
+                        elif isinstance(item, (list, tuple)) and len(item) == 2:
+                            parsed.append({"point": f"{float(item[0])},{float(item[1])}"})
+                    if len(parsed) >= 8:
+                        found.extend(parsed)
+                        return
+            for value in node.values():
+                walk(value, depth + 1)
+        elif isinstance(node, list):
+            for value in node[:20]:
+                walk(value, depth + 1)
+
+    walk(content)
+    return found
+
+
+async def api_record_list(req: RecordListRequest) -> dict:
+    """列出我自己的运动记录（只要 id / 时间 / 里程，够选就行）。"""
+    school_url = await resolve_school_url(req.school_code)
+    table_name = (req.table_name or "").strip()
+    if not table_name:
+        xn_list = await list_xn_year_xq_by_student_id(
+            school_url=school_url, token=req.token, uuid=req.uuid, device_name=req.device_name,
+        )
+        if not xn_list:
+            raise AppError("无可用学期")
+        table_name = xn_list[0]["value"]
+    raw = await crs_reocord_info_list(
+        school_url=school_url, token=req.token, uuid=req.uuid,
+        device_name=req.device_name, table_name=table_name,
+    )
+    import exporter
+    rows = exporter.extract_rows(raw)
+    return {"table_name": table_name, "records": rows}
+
+
+async def api_record_import(req: RecordImportRequest) -> dict:
+    """把我自己的某次记录拉下来：存成跑区轨迹（pointsList 格式）+ 给出校准建议。"""
+    school_url = await resolve_school_url(req.school_code)
+    table_name = (req.table_name or "").strip()
+    if not table_name:
+        xn_list = await list_xn_year_xq_by_student_id(
+            school_url=school_url, token=req.token, uuid=req.uuid, device_name=req.device_name,
+        )
+        if not xn_list:
+            raise AppError("无可用学期")
+        table_name = xn_list[0]["value"]
+    detail = await api_run_record_detail(RunRecordDetailRequest(
+        school_code=req.school_code, token=req.token, uuid=req.uuid,
+        device_name=req.device_name, record_id=req.record_id, table_name=table_name,
+    ))
+    points = _extract_points_from_record(detail)
+    if len(points) < 8:
+        raise AppError("这条记录里没有可用的定位点（可能被平台精简掉了）")
+    rec = {"points": [
+        {"lon": float(p["point"].split(",")[0]), "lat": float(p["point"].split(",")[1]),
+         "mileage": float(p.get("runMileage") or 0) or float(i) * 4.0,
+         "time": float(p.get("runTime") or 0) or float(i + 1),
+         "step": float(p.get("runStep") or 0), "speed": float(p.get("speed") or 0)}
+        for i, p in enumerate(points)
+    ]}
+    report = track_gen.measure_recorded_style(rec)
+    suggestion = track_gen.suggest_style_from_record(report, load_run_options().get("style"))
+    saved = ""
+    if req.save_track:
+        name = (req.ra_name or "我的真实记录").strip()
+        folder = Path(track_gen.DEFAULT_TRACKS_DIR) / req.school_code
+        folder.mkdir(parents=True, exist_ok=True)
+        target = folder / f"{name}.json"
+        payload = {"msg": "ok", "code": 200,
+                   "data": {"recordMileage": round(report.get("total_m", 0) / 1000.0, 2),
+                            "duration": report.get("duration_s", 0),
+                            "pointsList": points}}
+        target.write_text(_json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+        saved = str(target)
+    return {"report": report, "suggestion": suggestion, "saved": saved}
+
+
+# ── 跑步参数（配速/步频/步幅 + 拟真风格）：本机一份，界面/命令行/计划共用 ──
+
+RUN_OPTIONS_PATH = Path(__file__).resolve().parent / "data" / "run_style.json"
+
+# 出厂默认：配速/步频/步幅对齐"正常跑完 2 km"的实测跑姿（约 7.4 min/km、137 spm、0.98 m），
+# 拟真风格直接取 track_gen.DEFAULT_STYLE——以前这里另写了一套更温和的数字，
+# 结果界面点一次"保存参数"就把浮动从 7% 悄悄降到 2.5%，和代码里的默认打起来了。
+FACTORY_STYLE: dict = {key: float(value) for key, value in track_gen.DEFAULT_STYLE.items()}
+
+DEFAULT_RUN_OPTIONS: dict = {
+    "pace_range_min_per_km": [6.8, 8.2],     # 配速区间 min/km
+    "cadence_range_spm": [132.0, 150.0],     # 步频区间 spm
+    "stride_range_m": [0.92, 1.02],          # 步幅区间 米（与 track_gen 默认一致）
+    "style": dict(FACTORY_STYLE),
+}
+
+# 历史出厂值：命中才升级成新出厂值，用户自己调过的数字一律不动
+LEGACY_FACTORY_RANGES: tuple = (
+    ((5.5, 6.7), (145.0, 175.0), (0.9, 1.12)),
+    ((5.25, 6.83), (164.0, 176.0), (0.9, 1.12)),
+)
+
+# 历史出厂"走线参数"：2026-11-21 那版把走线收得太紧（叠成一条线），
+# 命中这一组才升级，用户自己改过的值不动。
+LEGACY_PATH_STYLES: tuple = (
+    {"path_shift_m": 0.8, "path_wobble_m": 0.6, "gps_noise_m": 1.2},
+    {"path_shift_m": 0.5, "path_wobble_m": 0.25, "gps_noise_m": 0.3},
+    {"path_shift_m": 3.0, "path_wobble_m": 2.5, "gps_noise_m": 0.3},
+    {"path_shift_m": 4.5, "path_wobble_m": 3.0, "gps_noise_m": 1.1},
+    {"path_shift_m": 4.5, "path_wobble_m": 2.6, "gps_noise_m": 1.1},
+)
+
+RUN_OPTION_BOUNDS: dict[str, tuple[float, float]] = {
+    "pace_range_min_per_km": (3.0, 12.0),
+    "cadence_range_spm": (100.0, 220.0),
+    "stride_range_m": (0.5, 2.0),
+}
+
+
+def _clamp_pair(name: str, value, fallback: list[float]) -> list[float]:
+    if value is None:
+        return list(fallback)
+    if not isinstance(value, (list, tuple)) or len(value) != 2:
+        raise AppError(f"{name} 需要两个数（下限、上限）")
+    low, high = _num(value[0], fallback[0]), _num(value[1], fallback[1])
+    lo_bound, hi_bound = RUN_OPTION_BOUNDS[name]
+    low = max(lo_bound, min(hi_bound, low))
+    high = max(lo_bound, min(hi_bound, high))
+    if low > high:
+        low, high = high, low
+    return [round(low, 3), round(high, 3)]
+
+
+def _num(value, default: float) -> float:
+    try:
+        out = float(str(value).strip())
+    except (TypeError, ValueError):
+        return float(default)
+    return out if out == out and abs(out) != float("inf") else float(default)
+
+
+def _normalize_run_options(raw) -> dict:
+    """把界面传来的参数收敛成一份可落盘的配置：越界夹住、上下限写反自动换位。"""
+    raw = raw if isinstance(raw, dict) else {}
+    style_raw = raw.get("style") if isinstance(raw.get("style"), dict) else {}
+    merged_style = {**DEFAULT_RUN_OPTIONS["style"], **{k: v for k, v in style_raw.items() if v not in (None, "")}}
+    try:
+        style = normalize_style(merged_style)
+    except (TypeError, ValueError) as e:
+        raise AppError(f"拟真参数不合法：{e}")
+    return {
+        "pace_range_min_per_km": _clamp_pair("pace_range_min_per_km", raw.get("pace_range_min_per_km"),
+                                            DEFAULT_RUN_OPTIONS["pace_range_min_per_km"]),
+        "cadence_range_spm": _clamp_pair("cadence_range_spm", raw.get("cadence_range_spm"),
+                                         DEFAULT_RUN_OPTIONS["cadence_range_spm"]),
+        "stride_range_m": _clamp_pair("stride_range_m", raw.get("stride_range_m"),
+                                      DEFAULT_RUN_OPTIONS["stride_range_m"]),
+        "style": style,
+    }
+
+
+def _range_tuple(value) -> Optional[Tuple[float, float]]:
+    """把存盘的区间读成 (小, 大)；读不出来就返回 None。"""
+    try:
+        low, high = sorted((float(value[0]), float(value[1])))
+    except (TypeError, ValueError, IndexError, KeyError):
+        return None
+    return (low, high)
+
+
+def _close_pair(value: Optional[Tuple[float, float]], target) -> bool:
+    return value is not None and abs(value[0] - target[0]) < 1e-6 and abs(value[1] - target[1]) < 1e-6
+
+
+def _migrate_factory_defaults(raw) -> Tuple[dict, bool]:
+    """老配置若还是旧出厂值，就顺手升级成新出厂值；用户自己调过的数字一律不动。"""
+    if not isinstance(raw, dict):
+        return raw, False
+    pace = _range_tuple(raw.get("pace_range_min_per_km"))
+    cadence = _range_tuple(raw.get("cadence_range_spm"))
+    stride = _range_tuple(raw.get("stride_range_m"))
+    for old_pace, old_cadence, old_stride in LEGACY_FACTORY_RANGES:
+        if (_close_pair(pace, old_pace) and _close_pair(cadence, old_cadence)
+                and _close_pair(stride, old_stride)):
+            upgraded = dict(raw)
+            upgraded["pace_range_min_per_km"] = list(DEFAULT_RUN_OPTIONS["pace_range_min_per_km"])
+            upgraded["cadence_range_spm"] = list(DEFAULT_RUN_OPTIONS["cadence_range_spm"])
+            upgraded["stride_range_m"] = list(DEFAULT_RUN_OPTIONS["stride_range_m"])
+            return upgraded, True
+    return raw, False
+
+
+def _write_run_options(options: dict) -> None:
+    RUN_OPTIONS_PATH.parent.mkdir(parents=True, exist_ok=True)
+    tmp = RUN_OPTIONS_PATH.with_suffix(".tmp")
+    tmp.write_text(_json.dumps(options, ensure_ascii=False, indent=2), encoding="utf-8")
+    tmp.replace(RUN_OPTIONS_PATH)
+
+
+def _migrate_style_defaults(raw) -> Tuple[dict, bool]:
+    """把"上一版出厂走线参数"升级成现在这套；用户自己改过的数字一律不动。
+
+    2026-11-21 那版出厂值是把走线收到 0.8/0.6 米、GPS 噪声 1.2 米——那一版跑出来的
+    轨迹叠成一条线，看着机械。现在出厂是 3.0/2.5 + 0.3 米，但只要用户本机存着旧文件，
+    代码里改多少次默认值都不生效（load_run_options 优先读文件），
+    所以在这里做一次性对齐：三个值都还是旧出厂值时才整体替换。
+    """
+    if not isinstance(raw, dict):
+        return raw, False
+    style = raw.get("style")
+    if not isinstance(style, dict):
+        return raw, False
+    factory = track_gen.DEFAULT_STYLE
+    for legacy in LEGACY_PATH_STYLES:
+        if all(abs(float(style.get(k, -1)) - v) < 1e-6 for k, v in legacy.items()):
+            upgraded = dict(raw)
+            new_style = dict(style)
+            for k in legacy:
+                new_style[k] = factory[k]
+            upgraded["style"] = new_style
+            return upgraded, True
+    return raw, False
+
+
+def load_run_options() -> dict:
+    """读本机跑步参数；没有/损坏就回默认值，不影响跑。"""
+    raw = {}
+    if RUN_OPTIONS_PATH.is_file():
+        try:
+            raw = _json.loads(RUN_OPTIONS_PATH.read_text(encoding="utf-8"))
+        except Exception as e:  # noqa: BLE001 - 坏文件不该挡住跑步
+            logger.warning("[run_options] %s 读取失败(%s)，用默认参数", RUN_OPTIONS_PATH.name, e)
+            raw = {}
+    raw, migrated = _migrate_factory_defaults(raw)
+    raw, style_migrated = _migrate_style_defaults(raw)
+    migrated = migrated or style_migrated
+    try:
+        options = _normalize_run_options(raw)
+    except AppError as e:
+        logger.warning("[run_options] 参数不合法(%s)，用默认参数", e.detail)
+        return _normalize_run_options({})
+    if migrated:
+        logger.info(
+            "[run_options] 旧出厂参数升级为新默认 配速=%s 步频=%s 步幅=%s",
+            options["pace_range_min_per_km"], options["cadence_range_spm"],
+            options["stride_range_m"],
+        )
+        try:
+            _write_run_options(options)
+        except OSError as e:
+            logger.warning("[run_options] 升级后写盘失败(%s)，本次仍按新默认跑", e)
+    return options
+
+
+def save_run_options(raw) -> dict:
+    """保存跑步参数（界面「设置 → 跑步参数」调这里），返回落盘后的实际值。"""
+    options = _normalize_run_options(raw)
+    _write_run_options(options)
+    logger.info(
+        "[run_options] 已保存 配速=%s 步频=%s 步幅=%s 风格=%s",
+        options["pace_range_min_per_km"], options["cadence_range_spm"],
+        options["stride_range_m"], options["style"],
+    )
+    return options
 
 
 def _face_pool() -> list[str]:

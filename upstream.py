@@ -11,7 +11,7 @@ import time
 import uuid as _uuid
 from base64 import b64decode, b64encode
 from datetime import datetime, timedelta, timezone
-from typing import AsyncGenerator, List, Optional, Tuple
+from typing import AsyncGenerator, Callable, List, Optional, Tuple
 from urllib.parse import urlparse
 
 import requests
@@ -565,6 +565,9 @@ async def yun_run(
     # 配速区间(min/km)：这地方不要改了 就这样了 我现在也不敢瞎改了
     pace_range_min_per_km: Tuple[float, float] = (5.5, 6.7),
     cadence_range_spm: Tuple[float, float] = (145.0, 175.0),
+    stride_range: Optional[Tuple[float, float]] = None,
+    style: Optional[dict] = None,          # 拟真风格（掉速/浮动/圈间路径差异），见 track_gen.RunStyle
+    on_progress: Optional[Callable[[dict], None]] = None,   # 进度回调（界面圆环用，纯本机，不额外发包）
     fast: bool = False,
     preferred_ra_name: Optional[str] = None,
     face_image_path: Optional[str] = None,
@@ -674,8 +677,7 @@ async def yun_run(
     # 人脸抽查参数(刷脸跑时下发)
     face_time = start_info.get("faceTime") or 0
     random_list = start_info.get("randomList") or []
-    generate_run_data_list = await asyncio.to_thread(
-        generate_run_data,
+    gen_kwargs = dict(
         target_distance=target_distance,
         record_id=record_id,
         user=user,
@@ -685,6 +687,17 @@ async def yun_run(
         cadence_range_spm=cadence_range_spm,
         route_mode="auto",
         start_epoch_s=start_epoch,
+        style=style,
+        # 跑区围栏：有就把走线收在圈内，没有则按"离原轨迹 12 米"兜底
+        fence=ra_run_area or "",
+    )
+    if stride_range is not None:
+        gen_kwargs["stride_range"] = stride_range
+    generate_run_data_list = await asyncio.to_thread(generate_run_data, **gen_kwargs)
+    logger.info(
+        "[yun_run] 拟真参数 配速=%s 步频=%s 步幅=%s 风格=%s",
+        pace_range_min_per_km, cadence_range_spm,
+        stride_range or "默认", style or "默认",
     )
 
     # randomList 抽查点为公里数，累计里程越过时触发（真机 SportRunMapActivity.W1 判断 window*1000 与米数）
@@ -693,12 +706,29 @@ async def yun_run(
     last_check_ts = 0.0
     total = len(generate_run_data_list)
     plan_seconds = sum(int(p["times"]) for p in generate_run_data_list)
+
+    def notify(phase: str, mileage_m: float, **extra) -> None:
+        """把进度告诉调用方：只在本机算/传，不会因此多发任何一个数据包。"""
+        if on_progress is None:
+            return
+        try:
+            on_progress({
+                "phase": phase,
+                "mileage_m": round(float(mileage_m), 1),
+                "target_m": float(target_distance),
+                "plan_s": int(plan_seconds),
+                "elapsed_s": round(time.monotonic() - t0, 1),
+                **extra,
+            })
+        except Exception:  # noqa: BLE001 - 回调出问题不能影响跑步本身
+            logger.debug("[yun_run] 进度回调异常", exc_info=True)
     logger.info(
         "[yun_run] 轨迹已生成 %d批 覆盖%dm 真实总时长=%ds(%.1fmin) 抽查点=%s 每批等待=%s",
         total, target_distance, plan_seconds, plan_seconds / 60.0,
         [f"{c}km" for c in pending_checks] or "无",
         "固定0.05s+抽查停留(快速)" if fast else "该批真实秒数(慢速)",
     )
+    notify("ready", 0.0, batch=0, total=total)
 
     async def finalize(batches: list[RunSplitPayload], reason: Optional[str]) -> dict:
         payload = build_finish_from_batches(
@@ -743,6 +773,7 @@ async def yun_run(
             qualified, final_reason = True, None
         else:
             qualified, final_reason = False, f"服务端返回无法识别，按未通过处理：{verdict}"
+        notify("finish", float(payload["recordMileage"]) * 1000.0, batch=total, total=total)
         return {"msg": msg, "start_time": record_start_time,
                 "qualified": qualified, "reason": final_reason}
 
@@ -882,6 +913,7 @@ async def yun_run(
         await asyncio.sleep(0.05 if fast else tail_s)
 
         await report_through(y_point, len(points) - 1)
+        notify("batch", cum_mileage_m, batch=i, total=total)
 
         if i == total:
             return await finalize(reported, None)

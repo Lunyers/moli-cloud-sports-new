@@ -11,13 +11,17 @@ import time
 from pathlib import Path
 
 import api
+import exporter
 import face_check
+import planner
 import services
+import silent
 import takeover
 import upstream
 from services import AppError
 
 FACES_DIR = Path(__file__).resolve().parent / "data" / "faces"
+LOG_DIR = Path(__file__).resolve().parent / "logs"
 
 VERSION_BASELINE: str = upstream.VERSION
 _VERSION_RE = re.compile(r"^\d+\.\d+(?:\.\d+)?$")
@@ -46,8 +50,12 @@ _READY = threading.Event()
 
 def _loop_worker() -> None:
     async def _serve() -> None:
-        await api.startup()
-        _READY.set()
+        try:
+            await api.startup()
+        except Exception as e:      # noqa: BLE001 - 启动阶段出问题不该把整个事件循环带走
+            services.logger.exception("[bridge] 启动失败：%s", e)
+        finally:
+            _READY.set()            # 无论成败都放行，否则界面会一直卡在"本地服务未就绪"
         try:
             await asyncio.Event().wait()
         finally:
@@ -62,9 +70,26 @@ def _loop_worker() -> None:
 threading.Thread(target=_loop_worker, daemon=True, name="moli-loop").start()
 
 
+def _read_tail(path: Path, lines: int, max_bytes: int = 512 * 1024) -> list[str]:
+    """按字节从文件尾往前读，日志涨到几十 MB 也不整文件载入。"""
+    with path.open("rb") as fh:
+        fh.seek(0, 2)
+        size = fh.tell()
+        chunk = min(size, max_bytes)
+        fh.seek(size - chunk)
+        data = fh.read()
+    rows = data.decode("utf-8", "replace").splitlines()
+    if chunk < size and rows:
+        rows = rows[1:]      # 首个可能是被切断的半行
+    return rows[-lines:]
+
+
 class Bridge:
     def __init__(self) -> None:
         _READY.wait(timeout=30)
+        # 自动跑步计划：把那套事件循环交给它，再起后台看表线程
+        planner.attach(_LOOP)
+        planner.start()
 
     @staticmethod
     def _payload(payload) -> dict:
@@ -83,6 +108,14 @@ class Bridge:
     def _err(msg) -> dict:
         return {"__error": str(msg)}
 
+    def _sync(self, fn, *args, **kwargs):
+        """跑一个同步函数：出问题返回 {"__error": ...}，别让界面悬挂。"""
+        try:
+            return fn(*args, **kwargs)
+        except Exception as e:      # noqa: BLE001
+            services.logger.exception("[bridge] 调用失败：%s", e)
+            return {"__error": str(e)}
+
     def _call(self, coro, timeout: float | None = 1800):
         if not _LOOP.is_running():
             return self._err("本地服务循环未运行，请重启应用")
@@ -93,6 +126,12 @@ class Bridge:
             return self._err(e.detail)
         except Exception as e:
             return self._err(getattr(e, "message", None) or e)
+
+    def _call_strict(self, coro, timeout: float):
+        """与 _call 的区别：出错就抛（校验类逻辑要能区分"调用失败"和"结果是否定"）。"""
+        if not _LOOP.is_running():
+            raise AppError("本地服务循环未运行，请重启应用")
+        return asyncio.run_coroutine_threadsafe(coro, _LOOP).result(timeout)
 
 
     def status(self, payload=None):
@@ -132,6 +171,24 @@ class Bridge:
         """内置机型列表：登录页的设备下拉用它，前端不另抄一份。"""
         return {"models": list(upstream.DEVICE_MODELS), "version": upstream.VERSION}
 
+    def device_uuid(self, payload=None):
+        """登录页「随机生成」设备 ID：与留空时后台自己算的是同一个算法。"""
+        value = services.gen_device_id()
+        return {"uuid": value, "length": len(value), "device_name": upstream.have_device_name()}
+
+    # ── 跑步参数：配速 / 步频 / 步幅 + 拟真风格（掉速、浮动、圈间路径差异） ──
+    def run_options_get(self, payload=None):
+        return services.load_run_options()
+
+    def run_options_save(self, payload=None):
+        p = self._payload(payload)
+        try:
+            return services.save_run_options(p)
+        except AppError as e:
+            return self._err(e.detail)
+        except Exception as e:  # noqa: BLE001 - 写盘失败之类
+            return self._err(f"保存失败：{e}")
+
 
     def login(self, payload=None):
         p = self._payload(payload)
@@ -142,6 +199,8 @@ class Bridge:
         d = self._call(api.login(req))
         if isinstance(d, dict) and d.get("token"):
             _clear_school_stale(str(d.get("school_code") or req.school_code))
+            # 自动跑步计划要靠这份登录态才能在后台跑
+            planner.set_session(d)
         return d
 
     def sport_info(self, payload=None):
@@ -168,6 +227,36 @@ class Bridge:
             return self._err(f"参数错误: {e}")
         return self._call(services.api_yun_run(req))
 
+    def record_list(self, payload=None):
+        """列出我自己的运动记录（用于挑一条来校准）。"""
+        body = payload if isinstance(payload, dict) else {}
+        return self._call(services.api_record_list(services.RecordListRequest(**body)))
+
+    def record_import(self, payload=None):
+        """导入某条真实记录：存成跑区轨迹 + 返回校准建议。"""
+        body = payload if isinstance(payload, dict) else {}
+        return self._call(services.api_record_import(services.RecordImportRequest(**body)))
+
+    def preflight(self, payload=None):
+        """跑前自检：本机生成一次并按平台口径核对，不发包。"""
+        body = payload if isinstance(payload, dict) else {}
+        return self._call(services.api_preflight(services.PreflightRequest(**body)))
+
+    def silent_status(self, *_args):
+        return self._sync(silent.status)
+
+    def silent_set(self, payload=None):
+        """payload.enabled = true/false：开=写开机自启并立刻起静默进程，关=停进程并删自启。"""
+        enabled = bool((payload or {}).get("enabled")) if isinstance(payload, dict) else False
+        return self._sync(silent.set_enabled, enabled)
+
+    def silent_stop(self, *_args):
+        return self._sync(silent.stop)
+
+    def route_health(self, *_args):
+        # api_route_health 是同步函数（只扫本地轨迹文件），别丢进事件循环
+        return self._sync(services.api_route_health)
+
     def task(self, payload=None):
         p = self._payload(payload)
         return self._call(services.api_get_task(str(p.get("task_id", ""))))
@@ -179,6 +268,103 @@ class Bridge:
         except Exception as e:
             return self._err(f"参数错误: {e}")
         return self._call(services.api_run_record_detail(req))
+
+    # ── 自动跑步计划（planner.py） ──
+    def plan_status(self, payload=None):
+        return planner.status()
+
+    def credentials_status(self, payload=None):
+        """本机保存的登录凭据状态（DPAPI 加密，只给自动重登用）。"""
+        return self._call(services.api_credentials_status())
+
+    def credentials_clear(self, payload=None):
+        return self._call(services.api_credentials_clear())
+
+    def plan_save(self, payload=None):
+        p = self._payload(payload)
+        try:
+            return planner.configure(p)
+        except Exception as e:  # noqa: BLE001 - 配置校验失败不该断界面
+            return self._err(f"保存计划失败: {e}")
+
+    def plan_run_now(self, payload=None):
+        return planner.run_now()
+
+    def plan_reset(self, payload=None):
+        return planner.reset_state()
+
+    def plan_forget(self, payload=None):
+        """退出登录时一并抹掉计划里的登录态。"""
+        return planner.clear_session()
+
+    # ── 记录导出（exporter.py） ──
+    def export_records(self, payload=None):
+        p = self._payload(payload)
+        try:
+            req = services.HaveYdInfoRequest(**{
+                k: str(p.get(k) or "") for k in ("school_code", "uuid", "device_name", "token")
+            })
+        except Exception as e:
+            return self._err(f"参数错误: {e}")
+        records = self._call(services.api_have_yd_info(req))
+        if not isinstance(records, dict) or records.get("__error"):
+            return records if isinstance(records, dict) else self._err("取运动记录失败")
+        try:
+            return exporter.export(
+                records,
+                kind=str(p.get("kind") or "csv"),
+                school_code=req.school_code,
+                user=str(p.get("user") or ""),
+            )
+        except AppError as e:
+            return self._err(e.detail)
+        except Exception as e:  # noqa: BLE001 - 磁盘写不了之类
+            return self._err(f"导出失败: {e}")
+
+    # ── 本机目录（界面「打开数据目录 / 导出目录 / 日志目录」用） ──
+    def paths(self, payload=None):
+        root = Path(__file__).resolve().parent
+        data = root / "data"
+        return {
+            key: str(value) for key, value in {
+                "root": root,
+                "data": data,
+                "logs": LOG_DIR,
+                "exports": data / "exports",
+                "tracks": data / "tracks",
+                "faces": FACES_DIR,
+                "plan": data / "plan.json",
+            }.items()
+        }
+
+    def logs_tail(self, payload=None):
+        p = self._payload(payload)
+        try:
+            want = max(20, min(int(p.get("lines") or 200), 2000))
+        except (TypeError, ValueError):
+            want = 200
+        files = []
+        if LOG_DIR.is_dir():
+            for f in sorted(LOG_DIR.iterdir()):
+                if f.is_file():
+                    try:
+                        st = f.stat()
+                        files.append({
+                            "name": f.name, "size": st.st_size,
+                            "at": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(st.st_mtime)),
+                        })
+                    except OSError:
+                        continue
+        app_log = LOG_DIR / "app.log"
+        if not app_log.is_file():
+            return {"dir": str(LOG_DIR), "file": "", "lines": [], "files": files,
+                    "total": 0, "message": "还没有日志文件"}
+        try:
+            total = app_log.stat().st_size
+            return {"dir": str(LOG_DIR), "file": str(app_log), "total": total,
+                    "lines": _read_tail(app_log, want), "files": files, "message": ""}
+        except OSError as e:
+            return self._err(f"读日志失败: {e}")
 
     def validate(self, payload=None):
         p = self._payload(payload)
@@ -202,6 +388,9 @@ class Bridge:
         d = self._call(api.resume(code, p.get("run_areas") or []))
         if isinstance(d, dict) and not d.get("__error"):
             _clear_school_stale(str(d.get("school_code") or code))
+            # 界面本机缓存的那份会话也带 token，一并交给计划（重开客户端后仍能按时跑）
+            if p.get("token"):
+                planner.set_session(p)
         return d
 
     def track_query(self, payload=None):
@@ -218,13 +407,60 @@ class Bridge:
     # ── 同设备登录：从自己的安卓真机接管会话 ──
     def takeover_start(self, payload=None):
         p = self._payload(payload)
-        return takeover.start(bool(p.get("clear_log", True)))
+        code = str(p.get("school_code") or "").strip()
+        if not code:
+            sess = planner.get_session() or {}
+            code = str(sess.get("school_code") or "")
+        # 文件里/日志里的 token 都要先过一遍只读校验，才不会被"过时的会话"骗过去
+        takeover.set_verifier(
+            lambda token, uuid, name: self._verify_takeover_token(code, token, uuid, name)
+        )
+        # 默认**不清空**日志：清掉之后如果 App 已经是登录态，就再也不会打印 token 了，
+        # 这是"主程序抓不到、devinfo 能抓到"最常见的原因。要清得用户自己勾。
+        return takeover.start(bool(p.get("clear_log", False)))
+
+    def _verify_takeover_token(self, school_code: str, token: str, uuid: str, device_name: str):
+        """只读校验：/login/getStudentInfo 能拿到学生信息，说明这条 token 还活着。
+
+        True=可用；False=上游明确不认（多半过期）；None=没校验成功（断网/学校地址取不到）。
+        这里必须把"网络没通"和"上游拒绝"分开：混在一起会把好 token 当成过期丢掉。
+        """
+        if not school_code or not token or not uuid or not device_name:
+            return None
+        try:
+            school_url = self._call_strict(services.resolve_school_url(school_code), 20)
+        except Exception as e:  # noqa: BLE001 - 学校地址都拿不到，判不了
+            services.logger.warning("[takeover] 校验前取学校地址失败：%s", e)
+            return None
+        try:
+            url = upstream._endpoint(school_url, "/login/getStudentInfo")
+            content = self._call_strict(
+                upstream.creat_request_async(url, "", uuid, device_name, token), 25,
+            )
+        except Exception as e:  # noqa: BLE001 - 网络抖动不该把好 token 判死
+            services.logger.warning("[takeover] token 校验异常：%s", e)
+            return None
+        if content is None or not isinstance(content, dict):
+            return None                      # 网络层没拿到东西：判不了，别下结论
+        if content.get("code") != 200:
+            services.logger.info("[takeover] token 校验不通过（code=%s msg=%s）",
+                                 content.get("code"), content.get("msg"))
+            return False
+        data = content.get("data") or {}
+        ok = bool(isinstance(data, dict) and (data.get("realName") or data.get("userName")))
+        services.logger.info("[takeover] token 校验 %s（%s）", "通过" if ok else "不通过", school_code)
+        return ok
 
     def takeover_poll(self, payload=None):
         return takeover.poll()
 
     def takeover_cancel(self, payload=None):
         return takeover.cancel()
+
+    def takeover_manual(self, payload=None):
+        """日志里读不到 token 时，用界面里手填的 token 配着已读到的设备身份收尾。"""
+        p = self._payload(payload)
+        return takeover.manual_token(str(p.get("token") or ""))
 
     def takeover_install_adb(self, payload=None):
         return takeover.install_adb()

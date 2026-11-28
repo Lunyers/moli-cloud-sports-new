@@ -39,6 +39,7 @@ class LoginRequest(BaseModel):
     uuid: str | None = Field(default=None, max_length=128)
     device_name: str | None = Field(default=None, max_length=256)
     token: str | None = Field(default=None, max_length=512)
+    remember: bool = False          # 本机加密保存密码，供计划任务自动重登
 
 
 class TrackPoint(BaseModel):
@@ -138,6 +139,7 @@ async def login(request: LoginRequest) -> dict[str, Any]:
             school_code=school_code,
             uuid=request.uuid,
             device_name=request.device_name,
+            remember=bool(getattr(request, "remember", False)),
         ))
     areas = data.get("run_areas") or []
     CURRENT = {"school_code": school_code, "run_areas": areas}

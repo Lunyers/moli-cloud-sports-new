@@ -7,6 +7,7 @@
     python cli.py login --user <学号> --token <t> --uuid <64hex> --device-name "vivo(..)"   # 接管已有会话
     python cli.py run --distance 1200 [--ra-name 名称] [--fast] [--face auto|照片.jpg]
     python cli.py records
+    python cli.py export [--format csv|json] [--out 目录]
 
 登录态（token/uuid/device_name 等）保存在 data/cli_session.json
 """
@@ -18,10 +19,12 @@ import base64
 import getpass
 import json
 import logging
+import re
 import sys
 from pathlib import Path
 
 import api
+import exporter
 import services
 from services import AppError
 
@@ -50,8 +53,19 @@ def require_session() -> dict:
 
 
 def parse_range(text: str) -> tuple[float, float]:
-    lo, _, hi = text.partition(",")
-    return float(lo), float(hi)
+    """解析 "5.5,6.7" / "5.5~6.7" / "5.5"（单个值就上下限一样）。"""
+    parts = [p for p in re.split(r"[,，~]", str(text or "")) if p.strip()]
+    try:
+        nums = [float(p) for p in parts]
+    except ValueError:
+        raise AppError(f"区间格式不对：{text!r}，应形如 5.5,6.7")
+    if not nums:
+        raise AppError("区间不能为空")
+    if len(nums) == 1:
+        nums = [nums[0], nums[0]]
+    if len(nums) != 2:
+        raise AppError(f"区间只能有两个数：{text!r}")
+    return min(nums), max(nums)
 
 
 async def cmd_schools(args) -> None:
@@ -112,6 +126,13 @@ async def cmd_run(args) -> None:
             raise AppError(f"照片不存在: {path}")
         face_base64 = base64.b64encode(path.read_bytes()).decode()
 
+    style = {}
+    for key, flag in (("lap_drift_pct", args.lap_drift), ("speed_jitter_pct", args.jitter),
+                      ("fatigue_dip_pct", args.dip), ("finish_kick_pct", args.kick),
+                      ("path_shift_m", args.path_shift), ("path_wobble_m", args.path_wobble)):
+        if flag is not None:
+            style[key] = flag
+
     req = services.YunRunRequest(
         user=s["user"],
         school_code=s["school_code"],
@@ -124,7 +145,12 @@ async def cmd_run(args) -> None:
         face_base64=face_base64,
         pace_range_min_per_km=parse_range(args.pace) if args.pace else None,
         cadence_range_spm=parse_range(args.cadence) if args.cadence else None,
+        stride_range_m=parse_range(args.stride) if args.stride else None,
+        style=style or None,
     )
+    options = services.load_run_options()
+    if style:
+        services.save_run_options({**options, "style": {**options["style"], **style}})
     result = await services.api_yun_run(req)
 
     if args.fast:
@@ -156,6 +182,27 @@ async def cmd_records(args) -> None:
     print(json.dumps(data, ensure_ascii=False, indent=2))
 
 
+async def cmd_opts(args) -> None:
+    print(json.dumps(services.load_run_options(), ensure_ascii=False, indent=2))
+
+
+async def cmd_export(args) -> None:
+    s = require_session()
+    data = await services.api_have_yd_info(services.HaveYdInfoRequest(
+        school_code=s["school_code"], uuid=s["uuid"],
+        device_name=s["device_name"], token=s["token"],
+    ))
+    out = Path(args.out).expanduser() if args.out else None
+    result = exporter.export(
+        data, kind=args.format, out_dir=out,
+        school_code=s["school_code"], user=s.get("user", ""),
+    )
+    summary = result["summary"]
+    print(f"已导出 {result['rows']} 条 → {result['path']}")
+    print(f"合计 {summary['total_km']} km / {summary['runs']} 次，"
+          f"达标 {summary['qualified']} 次，覆盖 {summary['months']} 个月")
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="cli.py", description="云运动 · 命令行")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -168,7 +215,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--user", required=True, help="学号")
     p.add_argument("--password", help="密码（不传则交互式输入）")
     p.add_argument("--school-code", default="106")
-    p.add_argument("--uuid", default="", help="指定设备号（64hex），或配合 --token 接管会话")
+    p.add_argument("--uuid", default="", help="指定设备号（64 位十六进制），留空则自动生成或沿用上次")
     p.add_argument("--device-name", default="", help='指定设备名，如 "vivo(V2366GA)"')
     p.add_argument("--token", default="", help="已有 token（接管模式，需同时给 --uuid/--device-name）")
     p.set_defaults(func=cmd_login)
@@ -178,12 +225,27 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--ra-name", default="", help="跑区名称，默认取登录时首个跑区")
     p.add_argument("--fast", action="store_true", help="快速模式：同步完成，不真实等待")
     p.add_argument("--face", default="", help="刷脸任务：auto 每次抽查从 data/faces 随机取一张，或指定 jpg 路径（全程用这张）")
-    p.add_argument("--pace", default="", help="配速区间 min/km，如 5.5,6.7")
-    p.add_argument("--cadence", default="", help="步频区间 spm，如 145,175")
+    p.add_argument("--pace", default="", help="配速区间 min/km，如 5.5,6.7；不给就用设置里存的")
+    p.add_argument("--cadence", default="", help="步频区间 spm，如 145,175；不给就用设置里存的")
+    p.add_argument("--stride", default="", help="步幅区间 米，如 0.95,1.12")
+    p.add_argument("--lap-drift", type=float, default=None, help="每圈掉速 %%（默认 0.8），写进设置")
+    p.add_argument("--jitter", type=float, default=None, help="速度随机浮动 %%（默认 2.5）")
+    p.add_argument("--dip", type=float, default=None, help="中段疲劳掉速 %%（默认 5）")
+    p.add_argument("--kick", type=float, default=None, help="末段冲刺 %%（默认 4）")
+    p.add_argument("--path-shift", type=float, default=None, help="每圈路径偏移 米（默认 1.5）")
+    p.add_argument("--path-wobble", type=float, default=None, help="圈内摆动 米（默认 1.2）")
     p.set_defaults(func=cmd_run)
+
+    p = sub.add_parser("opts", help="查看本机跑步参数（设置页里也能改）")
+    p.set_defaults(func=cmd_opts)
 
     p = sub.add_parser("records", help="查看本学期运动记录")
     p.set_defaults(func=cmd_records)
+
+    p = sub.add_parser("export", help="把本学期记录导出成本机文件（CSV / JSON）")
+    p.add_argument("--format", choices=["csv", "json"], default="csv", help="默认 csv（Excel 可直接打开）")
+    p.add_argument("--out", default="", help="输出目录，默认 data/exports")
+    p.set_defaults(func=cmd_export)
     return parser
 
 
