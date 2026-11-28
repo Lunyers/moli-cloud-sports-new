@@ -4,7 +4,7 @@
 
 > **本仓库是 fork**：[zsnmsl/moli-cloud-sports-new](https://github.com/zsnmsl/moli-cloud-sports-new)
 > 上游原始项目：[GoldenJinDev/moli-cloud-sports](https://github.com/GoldenJinDev/moli-cloud-sports)
-> 本仓库只维护自己的改动，不向上游提交 PR。
+> 由于上游仓库作者一直鸽索性就把这些想加的功能自己写了
 
 界面基于 PyQt6 自绘，目前仅发布 Windows 端；代码中部分 UI 与工具函数借助 AI 生成，
 可能存在冗余，欢迎指出。理论上支持所有使用云运动平台的学校（学校列表取自官方公开接口），
