@@ -28,3 +28,9 @@ __pycache__/
 # 本地留的临时副本（devinfo 改名版等），不入库
 devinfo(*.py
 (备份)*
+
+# 本机账号 / 人脸 / 学号，绝不入库
+学号.txt
+data/accounts.json
+data/face_profiles.json
+data/faces/

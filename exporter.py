@@ -132,10 +132,14 @@ def write_csv(rows: Iterable[dict[str, Any]], path: Path) -> int:
         writer = csv.writer(fh)
         writer.writerow(CSV_HEADER)
         for row in rows:
+            def safe(value):
+                text = str(value or "")
+                # Excel/表格软件会把 = + - @ 开头当公式执行，统一前置单引号。
+                return "'" + text if text.startswith(("=", "+", "-", "@")) else text
             writer.writerow([
-                row["when"], row["ra_name"], f'{row["km"]:.2f}',
+                safe(row["when"]), safe(row["ra_name"]), f'{row["km"]:.2f}',
                 "达标" if row["qualified"] else "不达标",
-                row["duration"] or "", row["record_id"],
+                safe(row["duration"]), safe(row["record_id"]),
             ])
     return len(rows)
 

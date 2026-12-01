@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import logging
+import logging.handlers
 import os
 import random
 import re
@@ -20,6 +21,8 @@ from pydantic import BaseModel, ConfigDict
 
 import track_gen
 import secure_store
+import accounts
+import face_profiles
 
 
 _LOG_DIR = Path(__file__).resolve().parent / "logs"
@@ -28,7 +31,9 @@ logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s [%(levelname)s] %(name)s %(message)s",
     handlers=[
-        logging.FileHandler(_LOG_DIR / "app.log", encoding="utf-8"),
+        logging.handlers.RotatingFileHandler(
+            _LOG_DIR / "app.log", encoding="utf-8", maxBytes=5 * 1024 * 1024, backupCount=2,
+        ),
         logging.StreamHandler(),
     ],
     force=True,
@@ -272,7 +277,7 @@ async def api_preflight(req: PreflightRequest) -> dict:
     比真跑一次再被平台判异常划算。
     """
     options = load_run_options()
-    distance = max(400, min(4500, int(req.distance or 2000)))
+    distance = max(400, min(5000, int(req.distance or 2000)))
     seed = int(req.seed) if req.seed is not None else random.randint(1, 2**31 - 1)
     pace_range = tuple(options["pace_range_min_per_km"])
     cadence_range = tuple(options["cadence_range_spm"])
@@ -514,10 +519,10 @@ async def api_yun_run(req: YunRunRequest):
         f"{len(req.face_base64)}字符base64" if req.face_base64 else "未携带",
     )
 
-    if req.target_distance > 4500:
-        raise AppError("target_distance 不能超过 4500")
+    if req.target_distance > 5000:
+        raise AppError("target_distance 不能超过 5000")
 
-    actual_distance = min(req.target_distance + random.randint(0, 150), 4500)
+    actual_distance = min(req.target_distance + random.randint(0, 150), 5000)
     school_url = await resolve_school_url(req.school_code)
 
     kwargs = dict(
@@ -571,17 +576,16 @@ async def api_yun_run(req: YunRunRequest):
 
     if req.fast is not None:
         kwargs["fast"] = req.fast
+    if req.user in _running_users:
+        raise AppError("该账号当前正在跑步，请稍后再试")
     face_image_path = None
     if req.face_base64:
         face_image_path = _resolve_face_file(req.user, None, req.face_base64, None, persist=False)
         kwargs["face_image_path"] = face_image_path
     else:
-        pool = _face_pool()
+        pool = face_profiles.active_paths()
         if pool:
             kwargs["face_image_paths"] = pool
-
-    if req.user in _running_users:
-        raise AppError("该账号当前正在跑步，请稍后再试")
 
     if req.fast:
         _running_users.add(req.user)
@@ -776,6 +780,12 @@ async def api_record_list(req: RecordListRequest) -> dict:
 
 async def api_record_import(req: RecordImportRequest) -> dict:
     """把我自己的某次记录拉下来：存成跑区轨迹（pointsList 格式）+ 给出校准建议。"""
+    # record_import 也接受界面输入，必须先校验再拼路径，禁止盘符、绝对路径和 ..
+    for key, val in (("school_code", req.school_code), ("ra_name", req.ra_name or "我的真实记录")):
+        value = str(val or "").strip()
+        if (not value or value in (".", "..") or Path(value).is_absolute()
+                or Path(value).drive or "/" in value or chr(92) in value or chr(0) in value):
+            raise AppError(f"{key} 非法：不能包含路径分隔符或盘符")
     school_url = await resolve_school_url(req.school_code)
     table_name = (req.table_name or "").strip()
     if not table_name:
@@ -811,7 +821,9 @@ async def api_record_import(req: RecordImportRequest) -> dict:
                    "data": {"recordMileage": round(report.get("total_m", 0) / 1000.0, 2),
                             "duration": report.get("duration_s", 0),
                             "pointsList": points}}
-        target.write_text(_json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+        tmp = target.with_suffix(f".{os.getpid()}.tmp")
+        tmp.write_text(_json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+        tmp.replace(target)
         saved = str(target)
     return {"report": report, "suggestion": suggestion, "saved": saved}
 
@@ -950,7 +962,11 @@ def _migrate_style_defaults(raw) -> Tuple[dict, bool]:
         return raw, False
     factory = track_gen.DEFAULT_STYLE
     for legacy in LEGACY_PATH_STYLES:
-        if all(abs(float(style.get(k, -1)) - v) < 1e-6 for k, v in legacy.items()):
+        try:
+            matches = all(abs(float(style.get(k, -1)) - v) < 1e-6 for k, v in legacy.items())
+        except (TypeError, ValueError):
+            return raw, False
+        if matches:
             upgraded = dict(raw)
             new_style = dict(style)
             for k in legacy:
@@ -1000,14 +1016,6 @@ def save_run_options(raw) -> dict:
         options["stride_range_m"], options["style"],
     )
     return options
-
-
-def _face_pool() -> list[str]:
-    """本机照片池：就是「设置」里管的那批图，只读不删。"""
-    faces_dir = Path(__file__).resolve().parent / "data" / "faces"
-    if not faces_dir.is_dir():
-        return []
-    return [str(p) for p in sorted(faces_dir.glob("*.jpg"), key=lambda x: x.name)]
 
 
 def _resolve_face_file(user: str, school_id, face_base64, face_image_path, persist: bool) -> str:

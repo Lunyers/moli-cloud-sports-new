@@ -272,7 +272,7 @@ def run_headless() -> int:
     planner = bridge.planner
     try:
         st = planner.status() if hasattr(planner, "status") else {}
-        if isinstance(st, dict) and not (st.get("session") or {}).get("token"):
+        if isinstance(st, dict) and not st.get("has_session", bool((st.get("session") or {}).get("token"))):
             log.warning("计划里还没有登录态（token）：静默进程会每 5 分钟提示一次，"
                         "请先在主程序登录并保存计划")
     except Exception:            # noqa: BLE001 - 状态查询失败不影响运行

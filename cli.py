@@ -221,7 +221,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(func=cmd_login)
 
     p = sub.add_parser("run", help="提交一次跑步")
-    p.add_argument("--distance", type=int, required=True, help="目标距离（米，≤4500）")
+    p.add_argument("--distance", type=int, required=True, help="目标距离（米，≤5000）")
     p.add_argument("--ra-name", default="", help="跑区名称，默认取登录时首个跑区")
     p.add_argument("--fast", action="store_true", help="快速模式：同步完成，不真实等待")
     p.add_argument("--face", default="", help="刷脸任务：auto 每次抽查从 data/faces 随机取一张，或指定 jpg 路径（全程用这张）")
