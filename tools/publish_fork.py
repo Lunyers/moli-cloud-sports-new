@@ -146,6 +146,9 @@ def main() -> int:
     ap.add_argument("--via", choices=["api", "git", "auto"], default="auto",
                     help="api=用 GitHub API 提交；git=用 git push；auto=先试 git，失败再走 api")
     ap.add_argument("--skip-commit", action="store_true", help="只建 Release 与上传资产")
+    ap.add_argument("--skip-release", action="store_true", help="只提交代码，不建 Release")
+    ap.add_argument("--replace-asset", action="store_true",
+                    help="同名资产已存在时先删掉再传（用于重打包同一版本）")
     args = ap.parse_args()
 
     files = collect_files()
@@ -254,13 +257,15 @@ def main() -> int:
         log(f"代码已在 {commit_sha[:12]}（git push 完成），跳过 API 提交")
 
     # ⑥ Release
+    if args.skip_release:
+        log(f"\n已跳过 Release（--skip-release）。本次提交 {commit_sha[:12]}")
+        return 0
     notes = (
-        "## 茉莉 · 云运动 v1.0\n\n"
-        "- 版本号统一为 **1.0**\n"
-        "- 轨迹：傅里叶拟合跑道弧度 + 平行圈走线 + 自然浮动与少量跳点\n"
-        "- 许可证改回自定义「保留所有权利」条款，详见 `LICENSE`\n"
-        "- README 更新：版本号、下载链接指向本 fork、许可证章节\n\n"
-        f"提交：`{commit_sha[:12]}`\n"
+        f"## {args.name}\n\n"
+        f"标签 `{args.tag}` · 提交 `{commit_sha[:12]}`\n\n"
+        "发行包里包含完整源码与 `一键运行.bat`；解压后双击 bat 即可，"
+        "首次运行会自动准备运行环境。\n\n"
+        "许可证与免责声明见仓库根目录 `LICENSE` 与 README。\n"
     )
     try:
         status, rel = gh("POST", f"/repos/{args.repo}/releases", args.token, {
@@ -275,7 +280,17 @@ def main() -> int:
             raise
     log(f"Release：{rel.get('html_url') or rel.get('url')}")
 
-    if asset.is_file():
+    if asset.is_file() and not args.skip_release:
+        if args.replace_asset:
+            try:
+                status, old = gh("GET", f"/repos/{args.repo}/releases/{rel['id']}/assets",
+                                 args.token)
+                for a in old if isinstance(old, list) else []:
+                    if a.get("name") == asset.name:
+                        gh("DELETE", f"/repos/{args.repo}/releases/assets/{a['id']}", args.token)
+                        log(f"已删除旧资产 {asset.name}")
+            except SystemExit as e:
+                log(f"[警告] 清理旧资产失败：{e}")
         upload = (f"https://uploads.github.com/repos/{args.repo}/releases/"
                   f"{rel['id']}/assets?name={asset.name}")
         status, out = gh("POST", upload, args.token, asset.read_bytes(),

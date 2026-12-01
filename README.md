@@ -595,27 +595,3 @@ All Rights Reserved.
 相关接口、数据与服务归平台及学校所有。请勿用于任何商业用途、
 代跑作弊或其他违反校规校纪与法律法规的行为，由此产生的后果与作者无关。
 使用即代表你已阅读并同意以上条款。
-
-
-## 版本管理（git）
-
-本目录是**源码仓库**，桌面上的 `li` / `shao` / `zhou` 各自也是独立仓库（各自保留本机的固定设备身份与 `data/`）。
-
-- 入库：`*.py`、`static/`、`README.md`、`.bat`、`data/tracks/`（你画的跑区轨迹）
-- 不入库：`data/storage/`、`data/cache/`、`data/exports/`、`data/faces/`、`data/silent/`、`logs/`、`__pycache__/`
-- **绝不入库**：`data/plan.json`（里面有 token）、`data/session.json`
-
-同步到桌面副本用：
-
-```powershell
-python _selftest/apply_update_to_copies.py
-```
-
-它会在每个副本里自动 `git add -A && git commit`（提交信息带时间戳），所以不再需要 `_backup_*` 文件夹。
-
-回退到上一次同步：
-
-```powershell
-git -C C:\Users\Administrator\Desktop\li log --oneline -5
-git -C C:\Users\Administrator\Desktop\li reset --hard HEAD~1
-```
