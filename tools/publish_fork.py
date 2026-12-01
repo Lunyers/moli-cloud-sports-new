@@ -41,6 +41,7 @@ API = "https://api.github.com"
 
 # 要提交进仓库的文件（相对仓库根）；目录用 rglob 展开
 INCLUDE_FILES = [
+    "accounts.py", "face_profiles.py",
     "api.py", "bridge.py", "cli.py", "devinfo.py", "exporter.py", "face_check.py",
     "moli.py", "planner.py", "sdk.py", "secure_store.py", "services.py", "silent.py",
     "takeover.py", "track_gen.py", "upstream.py", "requirements.txt",
