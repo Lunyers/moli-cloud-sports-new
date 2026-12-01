@@ -163,6 +163,15 @@ body.dark .uuid-toggle{border-color:var(--line)}
 .greet h3{font-size:19px;margin:0;letter-spacing:-.02em}
 .greet small{display:block;font-size:11.5px;color:var(--muted);margin-top:3px}
 .greet .avatar{width:42px;height:42px;border-radius:15px;display:grid;place-items:center;color:#fff;font-weight:800;font-size:17px;background:var(--jade2)}
+.greet-side{display:flex;flex-direction:column;align-items:flex-end;gap:6px;flex:0 0 auto;min-width:0}
+.home-face-select{max-width:132px;border:0;background:transparent;padding:0;font:600 10px var(--font-ui);color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer;text-align:right}
+.home-face-select:hover{color:var(--ink)}
+.greet-main{min-width:0;flex:1;display:flex;flex-direction:column;align-items:flex-start;text-align:left}
+.greet-main h3,.greet-main small,.home-account-select{margin-left:0;padding-left:0;text-align:left}
+.home-account-select{display:inline-block;width:auto;max-width:230px;border:0;background-color:transparent;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%23888888' stroke-width='1.4' stroke-linecap='round'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 0 center;background-size:9px 5px;padding:2px 13px 0 0;margin:0;font:600 10px var(--font-ui);color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer;text-indent:0;appearance:none;-webkit-appearance:none}
+.home-account-select:hover{color:var(--ink)}
+.home-account-select:disabled{cursor:default;opacity:.65}
+
 .task-card{position:relative;overflow:hidden;background:var(--jade);color:#fff;border:0}
 .task-card .v-label{color:rgba(255,255,255,.65)}
 .task-card .t-num{font-size:15px;font-weight:700;margin:8px 0 10px}
@@ -202,7 +211,10 @@ body.dark .uuid-toggle{border-color:var(--line)}
 .rec .m small{font-size:11px;color:var(--muted);display:block}
 .rec .m b{font-size:16px;display:block;margin:2px 0}
 .rec .m .ra{font-size:11.5px;color:var(--muted);display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.stamp{flex:0 0 auto;display:inline-block;border:2.5px solid;border-radius:8px;padding:3px 9px;font:800 12px var(--font-ui);transform:rotate(-10deg);letter-spacing:.08em;position:relative}
+.rec .m .why{font-size:10.5px;color:var(--err);display:block;line-height:1.5;margin-top:3px;overflow-wrap:anywhere}
+.rec .m .why.muted{color:var(--muted)}
+
+.stamp{flex:0 0 auto;display:inline-block;border:2.5px solid;border-radius:8px;padding:3px 9px;font:800 12px "Segoe UI",sans-serif;transform:rotate(-10deg);letter-spacing:.08em;position:relative}
 .stamp::before,.stamp::after{content:"★";font-size:7px;position:absolute;left:50%;transform:translateX(-50%)}
 .stamp::before{top:1px}.stamp::after{bottom:1px}
 .stamp.ok{color:#111111;border-color:#111111}
@@ -468,6 +480,12 @@ body.dark .sicons{color:#f5f5f5}
 
 #face-profile.face-profile-select{width:100%;border:1.5px solid var(--line);background:var(--card);border-radius:12px;padding:11px 13px;color:var(--ink);font:600 13px var(--font-ui);appearance:auto}
 #face-profile.face-profile-select option{background:var(--card);color:var(--ink)}
+.account-switch-select{width:100%;border:1.5px solid var(--line);background:var(--card);border-radius:12px;padding:11px 13px;color:var(--ink);font:600 13px var(--font-ui);appearance:auto}
+.account-current{font-size:11px;line-height:1.7;color:var(--muted);margin:2px 0 10px;word-break:break-all}
+.account-current b{color:var(--ink);font-weight:700}
+.account-switch-select option{background:var(--card);color:var(--ink)}
+body.dark .account-switch-select{background:#111;color:#f2f2f2;color-scheme:dark;border-color:#2a2a2a}
+body.dark .account-switch-select option{background:#111;color:#f2f2f2}
 body.dark #face-profile.face-profile-select{background:#111;color:#f2f2f2;color-scheme:dark;border-color:#2a2a2a}
 body.dark #face-profile.face-profile-select option{background:#111;color:#f2f2f2}
 
@@ -812,8 +830,13 @@ body.dark .greet .avatar{background:linear-gradient(145deg,#f4f6f7,#b9c2ca);colo
         <!-- 首页 -->
         <div class="view" id="view-home">
           <div class="greet">
-            <div><h3 id="run-hi">你好</h3><small id="run-sub">—</small></div>
-            <div class="avatar" id="run-avatar">—</div>
+            <div class="greet-main"><h3 id="run-hi">你好</h3><small id="run-sub">—</small>
+              <select id="home-account-select" class="home-account-select" title="切换账号"></select>
+            </div>
+            <div class="greet-side">
+              <div class="avatar" id="run-avatar">—</div>
+              <select id="home-face-select" class="home-face-select" title="切换人脸方案"></select>
+            </div>
           </div>
 
           <div class="app-card task-card">
@@ -887,6 +910,15 @@ body.dark .greet .avatar{background:linear-gradient(145deg,#f4f6f7,#b9c2ca);colo
 
         <!-- 设置 -->
         <div class="view" id="view-set">
+          <div class="app-card">
+            <span class="v-label">多账号管理</span>
+            <div class="set-hint">登录成功后自动加入账号库。点击“切换”即可使用对应账号的登录态和设备身份。</div>
+            <div class="m-field" style="margin:10px 0 8px"><select id="account-switch-select" class="account-switch-select"><option value="">暂无账号</option></select></div>
+            <div class="account-current" id="account-current">读取中…</div>
+            <button class="m-btn sm gold" id="btn-account-add" style="width:100%;margin-top:9px">登录 / 添加新账号</button>
+            <button class="m-btn sm danger" id="btn-account-delete-current" style="width:100%;margin-top:8px" disabled>删除当前账号（不删人脸）</button>
+            <div class="set-info" id="account-state">读取中…</div>
+          </div>
           <div class="app-card">
             <span class="v-label">人脸方案</span>
             <div class="set-hint" id="face-hint">所有账号共用方案库；切换账号后仍可随时选择方案。</div>
@@ -1107,13 +1139,6 @@ body.dark .greet .avatar{background:linear-gradient(145deg,#f4f6f7,#b9c2ca);colo
               <button class="m-btn sm gold" id="btn-repo-copy">复制地址</button>
               <button class="m-btn sm gold" id="btn-issues">提 Issue</button>
             </div>
-          </div>
-          <div class="app-card">
-            <span class="v-label">多账号管理</span>
-            <div class="set-hint">登录成功后自动加入账号库。点击“切换”即可使用对应账号的登录态和设备身份。</div>
-            <div id="account-list"></div>
-            <button class="m-btn sm gold" id="btn-account-add" style="width:100%;margin-top:9px">登录 / 添加新账号</button>
-            <div class="set-info" id="account-state">读取中…</div>
           </div>
           <div class="app-card">
             <span class="v-label">账号与本机文件</span>
@@ -1609,6 +1634,7 @@ function applySession(){
   $('dr-area').innerHTML=$('sel-area').innerHTML;
   if(areas.length)areaChanged();
   updateFaceHint();
+  renderFaces();
   refreshFaceCount();
   loadStats();
   loadPlan(true);
@@ -1773,6 +1799,42 @@ async function loadRecords(){
     renderMonth();
   }catch(e){box.innerHTML='<div class="empty-tip">加载失败：'+esc(e.message)+'</div>';}
 }
+/* 列表接口不返回不合格原因；详情接口的 noQualifiedReason 才可靠。
+   对不合格记录按需补读一次详情，避免整页请求所有记录。 */
+const REC_REASON_KEYS=['appNoQualifiedReason','noQualifiedReason','unqualifiedReason','notQualifiedReason','invalidReason','rejectReason','auditRemark','checkRemark','failReason','resultMsg','reason','remark','remarks'];
+const recReasonCache=new Map();
+function recReason(r){
+  if(!r||typeof r!=='object')return '';
+  for(const k of REC_REASON_KEYS){
+    if(r[k]===null||r[k]===undefined)continue;
+    const t=String(r[k]).trim().replace(/^不合格原因[:：]\s*/,'');
+    if(!t||['0','1','null','undefined','{}','[]','0|{}'].includes(t))continue;
+    if(k==='resultMsg'&&t==='操作成功')continue;
+    return t;
+  }
+  const remake=String(r.remake||'').trim();
+  if(remake&&!/^0(\||$)/.test(remake)){
+    const detail=remake.split('|').slice(1).join('|').replace(/^\{|\}$/g,'').trim();
+    return detail&&detail!=='{}'?detail:'平台标记疑似克隆检测';
+  }
+  return '';
+}
+async function loadRecReason(rec,slot){
+  try{
+    let why=recReasonCache.get(String(rec.id));
+    if(why===undefined){
+      const d=await call('run_record_detail',{...sportBody(),record_id:rec.id});
+      why=recReason(d.data||{});
+      recReasonCache.set(String(rec.id),why);
+    }
+    if(slot.isConnected){
+      slot.textContent=why?'不合格原因：'+why:'不合格原因：平台未返回原因';
+      slot.classList.toggle('muted',!why);
+    }
+  }catch(e){
+    if(slot.isConnected){slot.textContent='不合格原因读取失败';slot.classList.add('muted');}
+  }
+}
 function renderMonth(){
   document.querySelectorAll('.mchip').forEach(b=>b.classList.toggle('on',Number(b.dataset.m)===recMonth));
   const m=recMonths[recMonth]||{};
@@ -1782,21 +1844,27 @@ function renderMonth(){
   const box=$('rec-list');
   if(!list.length){box.innerHTML='<div class="empty-tip">该月暂无记录</div>';return;}
   box.innerHTML=list.map((r,i)=>{
-    const ok=r.isQualified==='1';
+    const ok=r.isQualified==='1',why=ok?'':recReason(r);
     return `<div class="rec" data-r="${i}">
       <div class="ic">🏃</div>
-      <div class="m"><small>${esc(r.endTime||r.recordEndTime||'')}</small><b>${esc(r.recordMileage??'—')} km</b><span class="ra">📋 ${esc(r.raName||'')}</span></div>
+      <div class="m"><small>${esc(r.endTime||r.recordEndTime||'')}</small><b>${esc(r.recordMileage??'—')} km</b><span class="ra">📋 ${esc(r.raName||'')}</span>${why?`<span class="why">不合格原因：${esc(why)}</span>`:(ok?'':`<span class="why muted" data-reason-for="${i}">不合格原因读取中…</span>`)}</div>
       <span class="stamp ${ok?'ok':'no'}">${ok?'达 标':'不达标'}</span>
     </div>`;
   }).join('');
   box.querySelectorAll('.rec').forEach(el=>el.addEventListener('click',()=>openDetail(list[Number(el.dataset.r)])));
+  const pending=[];
+  box.querySelectorAll('.rec').forEach(el=>{
+    const i=Number(el.dataset.r),slot=el.querySelector('.why[data-reason-for]');
+    if(slot&&list[i])pending.push([list[i],slot]);
+  });
+  if(pending.length)(async()=>{for(const [rec,slot] of pending)await loadRecReason(rec,slot);})();
 }
 $('btn-refresh-rec').addEventListener('click',()=>{recMonth=0;loadRecords();});
 
 /* ── 详情页（run_record_detail + 高德轨迹） ── */
 async function openDetail(rec){
   show('detail');
-  const ok=rec.isQualified==='1';
+  const ok=rec.isQualified==='1',why=ok?'':recReason(rec);
   $('dt-km').innerHTML=esc(rec.recordMileage??'—')+'<i>公里</i>';
   $('dt-res').textContent=ok?'成绩合格':'成绩不合格';
   $('dt-res').className='res '+(ok?'ok':'no');
@@ -1820,7 +1888,8 @@ async function openDetail(rec){
     renderSpeedChart(r,series,d.speedField);
     renderCadenceChart(r,cad);
     const clone=String(r.remake||'').split('|')[0];
-    $('dt-msg').textContent=ok?'您已完成本次健跑,请继续加油!':(clone&&clone!=='0'?'疑似克隆检测标记':'本次成绩未达标');
+    const detailWhy=ok?'':(recReason(r)||why);
+    $('dt-msg').textContent=ok?'您已完成本次健跑,请继续加油!':(detailWhy?'不合格原因：'+detailWhy:(clone&&clone!=='0'?'疑似克隆检测标记':'本次成绩未达标（平台未返回不合格原因）'));
     $('dt-msg').className='dt-msg'+(ok?'':' no');
     renderDetailMap(r,series);
   }catch(e){$('dt-msg').textContent='详情加载失败：'+e.message;$('dt-msg').className='dt-msg no';}
@@ -2000,7 +2069,22 @@ function updateFaceHint(){
   const current=faceProfiles.find(p=>p.name===faceActive);
   h.className='set-hint';
   h.textContent=faceActive?('当前使用「'+faceActive+'」，共 '+(current?current.photos.length:0)+' 张照片。每次抽查会从当前方案随机取一张。'):'请先新建一个人脸方案，再向方案里添加照片。';
+  updateHomeFace();
 }
+function updateHomeFace(){
+  const sel=$('home-face-select');if(!sel)return;
+  sel.innerHTML=faceProfiles.map(p=>`<option value="${esc(p.name)}">人脸：${esc(p.name)} · ${p.photos.length}张</option>`).join('')
+    ||'<option value="">人脸：未选择</option>';
+  sel.value=faceActive||'';
+  sel.disabled=!faceProfiles.length;
+  sel.title=faceActive?'当前人脸方案：'+faceActive:'未选择人脸方案，去设置里新建';
+}
+$('home-face-select').addEventListener('change',async()=>{
+  const name=$('home-face-select').value;
+  if(!name)return;
+  try{const r=await call('face_profile_select',{name});faceActive=r.active;await renderFaces();updateFaceHint();}
+  catch(e){$('face-hint').textContent=e.message;}
+});
 async function refreshFaceCount(){
   try{const r=await call('face_list',{profile:faceActive});faceCount=(r&&r.photos?r.photos.length:0);}catch(e){}
 }
@@ -2046,33 +2130,56 @@ $('btn-face-profile-delete').addEventListener('click',async()=>{
 });
 
 async function loadAccounts(){
-  const box=$('account-list');if(!box)return;
+  const box=$('account-current');if(!box)return;
   try{accountRows=(await call('account_list')).accounts||[];}catch(e){$('account-state').textContent=e.message;return;}
-  box.innerHTML=accountRows.map(a=>{
-    const active=session&&String(a.school_code)===String(session.school_code)&&String(a.user)===String(session.user);
-    return `<div class="account-row${active?' active':''}"><div class="who"><b>${esc(a.real_name||a.user)}</b><br>${esc(a.user)} · 学校 ${esc(a.school_code)}<br>${esc(a.device_name)} · ${a.has_password?'已存密码':'仅保存登录态'}</div><div class="acts">${active?'<span class="pill ok">当前</span>':`<button class="m-btn sm" data-switch="${esc(a.id)}">切换</button>`}<button class="m-btn sm danger" data-remove="${esc(a.id)}">删除</button></div></div>`;
-  }).join('')||'<div class="set-hint">暂无已保存账号。登录成功后会自动添加。</div>';
+  updateHomeAccount();
+  const a=accountRows.find(x=>session&&String(x.school_code)===String(session.school_code)&&String(x.user)===String(session.user));
+  box.innerHTML=a
+    ? `<b>${esc(a.real_name||a.user)}</b> · 学号 ${esc(a.user)}<br>${esc(a.device_name)} · ${a.has_password?'已存密码':'仅保存登录态'}`
+    : '暂无当前账号';
+  const del=$('btn-account-delete-current');if(del)del.disabled=!a;
   $('account-state').textContent='已保存 '+accountRows.length+' 个账号；自动计划跟随当前账号。';
-  box.querySelectorAll('[data-switch]').forEach(b=>b.addEventListener('click',()=>switchAccount(b.dataset.switch,b)));
-  box.querySelectorAll('[data-remove]').forEach(b=>b.addEventListener('click',async()=>{
-    if(!window.confirm('从账号库删除该账号的登录态和已存密码？不会删除人脸照片。'))return;
-    try{await call('account_delete',{id:b.dataset.remove});}catch(e){$('account-state').textContent=e.message;}
-    const active=session&&accountRows.some(a=>a.id===b.dataset.remove&&String(a.user)===String(session.user));
-    if(active){clearSession();localStorage.removeItem(LS.acct);location.reload();return;}
-    loadAccounts();
-  }));
 }
-async function switchAccount(id,btn){
-  btn.disabled=true;btn.textContent='切换中…';$('account-state').textContent='正在校验并切换账号…';
+async function switchAccount(id,ctrl){
+  const isSelect=ctrl&&ctrl.tagName==='SELECT';
+  if(ctrl){ctrl.disabled=true;if(!isSelect)ctrl.textContent='切换中…';}
+  const state=$('account-state');if(state)state.textContent='正在校验并切换账号…';
   try{
     const d=await call('account_switch',{id});
     session={...d,login_at:Date.now()};saveSession();
     localStorage.setItem(LS.uuid,d.uuid);localStorage.setItem(LS.device,d.device_name);
     localStorage.setItem(LS.acct,JSON.stringify({user:d.user,school_code:d.school_code}));
     applySession();show('home');renderFaces();
-  }catch(e){$('account-state').textContent='切换失败：'+e.message;}
-  finally{btn.disabled=false;btn.textContent='切换';}
+  }catch(e){if(state)state.textContent='切换失败：'+e.message;}
+  finally{if(ctrl){ctrl.disabled=false;if(!isSelect)ctrl.textContent='切换';}}
 }
+function updateHomeAccount(){
+  const active=accountRows.find(a=>session&&String(a.school_code)===String(session.school_code)&&String(a.user)===String(session.user));
+  const opts=accountRows.map(a=>`<option value="${esc(a.id)}">学号：${esc(a.user)}${a.real_name?' · '+esc(a.real_name):''}</option>`).join('')
+    ||'<option value="">学号：未保存账号</option>';
+  for(const id of ['home-account-select','account-switch-select']){
+    const sel=$(id);if(!sel)continue;
+    sel.innerHTML=opts;
+    sel.value=active?active.id:'';
+    sel.disabled=!accountRows.length;
+    sel.title=active?'当前账号；点击切换':'暂无已保存账号';
+  }
+}
+$('home-account-select').addEventListener('change',()=>{
+  const sel=$('home-account-select');
+  if(sel.value)switchAccount(sel.value,sel);
+});
+$('account-switch-select').addEventListener('change',()=>{
+  const sel=$('account-switch-select');
+  if(sel.value)switchAccount(sel.value,sel);
+});
+$('btn-account-delete-current').addEventListener('click',async()=>{
+  const a=accountRows.find(x=>session&&String(x.school_code)===String(session.school_code)&&String(x.user)===String(session.user));
+  if(!a)return;
+  if(!window.confirm('从账号库删除当前账号的登录态和已存密码？不会删除人脸照片。'))return;
+  try{await call('account_delete',{id:a.id});}catch(e){$('account-state').textContent=e.message;return;}
+  clearSession();localStorage.removeItem(LS.acct);location.reload();
+});
 $('btn-account-add').addEventListener('click',()=>{show('login');$('in-user').focus();});
 
 /* 旧版 localStorage 照片迁移到 data/faces/ */
