@@ -11,7 +11,7 @@ import sys
 from pathlib import Path
 
 from PyQt6.QtCore import QFile, QIODevice, QUrl, QObject, QRunnable, QThreadPool, pyqtSignal, pyqtSlot
-from PyQt6.QtGui import QDesktopServices
+from PyQt6.QtGui import QDesktopServices, QKeySequence, QShortcut
 from PyQt6.QtWebChannel import QWebChannel
 from PyQt6.QtWebEngineCore import QWebEnginePage, QWebEngineProfile, QWebEngineSettings
 from PyQt6.QtWebEngineWidgets import QWebEngineView
@@ -178,6 +178,11 @@ def main() -> None:
     view.setWindowTitle("茉莉运动")
     view.setFixedSize(375, 760)
     view.load(QUrl(ENTRY))
+    # 开发热调试：F5 / Ctrl+R 重读 HTML、CSS、JS，无需重启客户端。
+    refresh = QShortcut(QKeySequence("F5"), view)
+    refresh.activated.connect(view.reload)
+    refresh_ctrl = QShortcut(QKeySequence("Ctrl+R"), view)
+    refresh_ctrl.activated.connect(view.reload)
     view.show()
     sys.exit(app.exec())
 

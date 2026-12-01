@@ -10,9 +10,11 @@ import threading
 import time
 from pathlib import Path
 
+import accounts
 import api
 import exporter
 import face_check
+import face_profiles
 import planner
 import services
 import silent
@@ -198,6 +200,7 @@ class Bridge:
             return self._err(f"登录参数错误: {e}")
         d = self._call(api.login(req))
         if isinstance(d, dict) and d.get("token"):
+            accounts.remember_session(d, req.password if req.remember else None)
             _clear_school_stale(str(d.get("school_code") or req.school_code))
             # 自动跑步计划要靠这份登录态才能在后台跑
             planner.set_session(d)
@@ -268,6 +271,86 @@ class Bridge:
         except Exception as e:
             return self._err(f"参数错误: {e}")
         return self._call(services.api_run_record_detail(req))
+
+    # ── 多账号：会话与可选密码均在 data/accounts.json 中 DPAPI 加密 ──
+    def account_list(self, payload=None):
+        return {"accounts": accounts.list_accounts()}
+
+    def account_switch(self, payload=None):
+        p = self._payload(payload)
+        try:
+            session = accounts.get_session(str(p.get("id") or p.get("user") or ""))
+            d = self._call(api.login(api.LoginRequest(
+                user=session["user"], school_code=session["school_code"],
+                token=session["token"], uuid=session["uuid"],
+                device_name=session["device_name"],
+            )))
+            if isinstance(d, dict) and d.get("__error"):
+                return d
+            # 刷新后的 token/跑区立即回写账号库，避免下次换回旧会话
+            accounts.remember_session(d)
+            password = accounts.get_password(str(p.get("id") or p.get("user") or ""))
+            if password:
+                secure = services.secure_store.save(d["user"], d["school_code"], password)
+                d["credentials"] = secure
+            planner.set_session(d)
+            _clear_school_stale(d["school_code"])
+            return d
+        except (ValueError, OSError) as e:
+            return self._err(str(e))
+        except Exception as e:
+            return self._err(f"切换账号失败：{e}")
+
+    def account_delete(self, payload=None):
+        p = self._payload(payload)
+        try:
+            key = str(p.get("id") or p.get("user") or "")
+            old = accounts.get_session(key)
+            result = accounts.remove(key)
+            current = planner.get_session() or {}
+            if current.get("user") == old.get("user") and current.get("school_code") == old.get("school_code"):
+                planner.clear_session()
+                services.secure_store.clear()
+                result["logged_out"] = True
+            return result
+        except ValueError as e:
+            return self._err(str(e))
+
+    # ── 全局人脸方案：切换账号不重置，方案名可自定义 ──
+    def face_profiles_status(self, payload=None):
+        return face_profiles.status()
+
+    def face_profile_add(self, payload=None):
+        try:
+            return face_profiles.add_profile(self._payload(payload).get("name"))
+        except ValueError as e:
+            return self._err(str(e))
+
+    def face_profile_select(self, payload=None):
+        try:
+            return face_profiles.select_profile(self._payload(payload).get("name"))
+        except ValueError as e:
+            return self._err(str(e))
+
+    def face_profile_rename(self, payload=None):
+        p = self._payload(payload)
+        try:
+            return face_profiles.rename_profile(p.get("old"), p.get("new"))
+        except ValueError as e:
+            return self._err(str(e))
+
+    def face_profile_delete(self, payload=None):
+        try:
+            return face_profiles.remove_profile(self._payload(payload).get("name"))
+        except ValueError as e:
+            return self._err(str(e))
+
+    def face_profile_photo_remove(self, payload=None):
+        p = self._payload(payload)
+        try:
+            return face_profiles.remove_photo(p.get("profile"), p.get("name"))
+        except ValueError as e:
+            return self._err(str(e))
 
     # ── 自动跑步计划（planner.py） ──
     def plan_status(self, payload=None):
@@ -384,6 +467,12 @@ class Bridge:
 
     def resume(self, payload=None):
         p = self._payload(payload)
+        if not p.get("token"):
+            try:
+                stored = accounts.get_session(str(p.get("id") or p.get("user") or ""))
+                p.update(stored)
+            except ValueError:
+                pass
         code = str(p.get("school_code", ""))
         d = self._call(api.resume(code, p.get("run_areas") or []))
         if isinstance(d, dict) and not d.get("__error"):
@@ -473,7 +562,16 @@ class Bridge:
         return sorted(FACES_DIR.glob("*.jpg"), key=lambda x: x.name)
 
     def face_list(self, payload=None):
-        return {"photos": [{"name": p.name, "size": p.stat().st_size} for p in self._face_files()]}
+        p = self._payload(payload)
+        profile = str(p.get("profile") or "")
+        profiles = face_profiles.status()
+        if not profile:
+            profile = profiles["active"]
+        row = next((r for r in profiles["profiles"] if r["name"] == profile), None)
+        names = set(row["photos"] if row else [])
+        photos = [{"name": p.name, "size": p.stat().st_size}
+                  for p in self._face_files() if p.name in names]
+        return {"photos": photos, "profiles": profiles["profiles"], "active": profiles["active"]}
 
     def face_add(self, payload=None):
         p = self._payload(payload)
@@ -490,6 +588,13 @@ class Bridge:
         FACES_DIR.mkdir(parents=True, exist_ok=True)
         name = f"face_{int(time.time() * 1000)}.jpg"
         (FACES_DIR / name).write_bytes(raw)
+        try:
+            profile = str(p.get("profile") or face_profiles.status()["active"] or "方案一")
+            if not face_profiles.status()["profiles"]:
+                face_profiles.add_profile(profile)
+            face_profiles.add_photo(profile, name)
+        except (ValueError, OSError) as e:
+            return self._err(f"照片已保存，但加入方案失败：{e}")
         return {"name": name, "warning": check["warning"]}
 
     def face_delete(self, payload=None):
@@ -498,8 +603,13 @@ class Bridge:
         f = FACES_DIR / name
         if not name or not f.is_file():
             return self._err("文件不存在")
-        f.unlink()
-        return {"ok": True}
+        # 文件继续保留：只从当前方案移除，其他方案仍可引用它。
+        try:
+            profile = str(p.get("profile") or face_profiles.status()["active"])
+            face_profiles.remove_photo(profile, name)
+        except ValueError as e:
+            return self._err(str(e))
+        return {"ok": True, "profile": profile, "removed": name}
 
     def face_get(self, payload=None):
         p = self._payload(payload)

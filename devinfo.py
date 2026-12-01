@@ -332,8 +332,22 @@ MASKS = [
 def sanitize_text(text: str) -> str:
     for pat, rep in MASKS:
         text = pat.sub(rep, text)
+    # 额外覆盖 header/query/Authorization 等非 JSON token。
+    patterns = (
+        r'(?i)(\b(?:token|access_token|authorization|password)=)[^&\s]+',
+        r'(?i)(authorization\s*[:\=]\s*(?:bearer\s+)?)[^\s,&]+',
+        r'(?i)(\bpassword\s*[:\=]\s*)([^\s,&]+)',
+    )
+    for pattern in patterns:
+        text = re.sub(pattern, lambda m: m.group(1) + '***', text)
+    # 不把当前 Windows 用户名带进分享包。
+    import getpass
+    user = getpass.getuser()
+    if len(user) >= 3:
+        for sep in ('/', '\\'):
+            text = re.sub('(?i)(C:' + re.escape(sep) + 'Users' + re.escape(sep) + ')' + re.escape(user),
+                          lambda m: m.group(1) + '***', text)
     return text
-
 
 def mode_zip():
     if not LOG_ROOT.is_dir():

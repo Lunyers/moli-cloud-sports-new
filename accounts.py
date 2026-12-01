@@ -1,0 +1,203 @@
+# -*- coding: utf-8 -*-
+"""多账号本机仓库：会话 token 与可选密码分别用 Windows DPAPI 加密。"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import threading
+import time
+from pathlib import Path
+from typing import Any
+
+from secure_store import protect, unprotect
+
+ROOT = Path(__file__).resolve().parent
+ACCOUNTS_PATH = ROOT / "data" / "accounts.json"
+_PROFILE_KEYS = (
+    "realName", "nickName", "studentId", "school", "campus", "faculty",
+    "major", "className", "sex",
+)
+
+
+def account_id(session: dict[str, Any]) -> str:
+    raw = f"{str(session.get('school_code') or '').strip()}\0{str(session.get('user') or '').strip()}"
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:20]
+
+
+def _secret(text: Any) -> str:
+    value = str(text or "")
+    return protect(value) if value else ""
+
+
+def _plain(text: Any) -> str:
+    value = str(text or "")
+    return unprotect(value) if value else ""
+
+
+class Store:
+    """一个小型 JSON 仓库；每次都重读，兼容界面与静默进程交替写入。"""
+
+    def __init__(self, path: str | Path | None = None):
+        self.path = Path(path) if path else ACCOUNTS_PATH
+        self._lock = threading.RLock()
+
+    def _read(self) -> list[dict[str, Any]]:
+        if not self.path.is_file():
+            return []
+        try:
+            raw = json.loads(self.path.read_text(encoding="utf-8"))
+            rows = raw.get("accounts", []) if isinstance(raw, dict) else raw
+            return [dict(row) for row in rows if isinstance(row, dict) and row.get("id")]
+        except (OSError, ValueError, TypeError):
+            return []
+
+    def _write(self, rows: list[dict[str, Any]]) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self.path.with_name(f"{self.path.name}.{os.getpid()}.tmp")
+        tmp.write_text(json.dumps(
+            {"version": 1, "accounts": rows}, ensure_ascii=False, indent=2,
+        ), encoding="utf-8")
+        tmp.replace(self.path)
+
+    @staticmethod
+    def _public(row: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "id": str(row.get("id") or ""),
+            "user": str(row.get("user") or ""),
+            "school_code": str(row.get("school_code") or ""),
+            "school": str(row.get("school") or ""),
+            "real_name": str(row.get("realName") or row.get("real_name") or ""),
+            "device_name": str(row.get("device_name") or ""),
+            "uuid": str(row.get("uuid") or ""),
+            "has_password": bool(row.get("password_protected")),
+            "updated_at": str(row.get("updated_at") or ""),
+        }
+
+    @staticmethod
+    def _find(rows: list[dict[str, Any]], key: str) -> dict[str, Any]:
+        wanted = str(key or "").strip()
+        exact = [row for row in rows if str(row.get("id")) == wanted]
+        if not exact:
+            exact = [row for row in rows if str(row.get("user")) == wanted]
+        if not exact:
+            raise ValueError("账号不存在")
+        if len(exact) > 1:
+            raise ValueError("这个学号在多个学校使用，请按账号 ID 选择")
+        return exact[0]
+
+    def list(self) -> list[dict[str, Any]]:
+        with self._lock:
+            return [self._public(row) for row in self._read()]
+
+    def upsert(self, session: dict[str, Any], password: str | None = None) -> dict[str, Any]:
+        if not isinstance(session, dict):
+            raise ValueError("会话格式错误")
+        row = {
+            "id": account_id(session),
+            "user": str(session.get("user") or "").strip(),
+            "school_code": str(session.get("school_code") or "").strip(),
+            "uuid": str(session.get("uuid") or "").strip(),
+            "device_name": str(session.get("device_name") or "").strip(),
+            "token_protected": _secret(session.get("token")),
+            "password_protected": _secret(password),
+            "run_areas": session.get("run_areas") if isinstance(session.get("run_areas"), list) else [],
+            "updated_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+        }
+        for key in _PROFILE_KEYS:
+            row[key] = str(session.get(key) or "")
+        if not all(row[key] for key in ("user", "school_code", "uuid", "device_name", "token_protected")):
+            raise ValueError("会话缺少学号、学校、设备身份或 token")
+        with self._lock:
+            rows = self._read()
+            try:
+                old = self._find(rows, row["id"])
+            except ValueError:
+                old = None
+            if old is not None:
+                if password is None:
+                    row["password_protected"] = old.get("password_protected") or ""
+                rows[rows.index(old)] = row
+            else:
+                rows.append(row)
+            self._write(rows)
+        return self.get_session(row["id"])
+
+    def get_session(self, key: str) -> dict[str, Any]:
+        with self._lock:
+            row = self._find(self._read(), key)
+        try:
+            token = _plain(row.get("token_protected"))
+        except OSError as e:
+            raise ValueError(f"这个账号的会话无法解密：{e}") from e
+        if not token:
+            raise ValueError("这个账号没有可用会话，请重新登录")
+        session = {
+            "user": row.get("user") or "",
+            "school_code": row.get("school_code") or "",
+            "uuid": row.get("uuid") or "",
+            "device_name": row.get("device_name") or "",
+            "token": token,
+            "run_areas": row.get("run_areas") or [],
+        }
+        for key_name in _PROFILE_KEYS:
+            session[key_name] = row.get(key_name) or ""
+        return session
+
+    def get_password(self, key: str) -> str | None:
+        with self._lock:
+            row = self._find(self._read(), key)
+        try:
+            return _plain(row.get("password_protected")) or None
+        except OSError:
+            return None
+
+    def credentials(self, user: str, school_code: str = "") -> dict[str, Any] | None:
+        """给自动重登用：按学号+学校取密码，不借用别的账号凭据。"""
+        with self._lock:
+            matches = [row for row in self._read()
+                       if str(row.get("user")) == str(user)
+                       and (not school_code or str(row.get("school_code")) == str(school_code))]
+        if len(matches) != 1:
+            return None
+        password = self.get_password(str(matches[0]["id"]))
+        if not password:
+            return None
+        return {"user": str(matches[0].get("user") or ""),
+                "school_code": str(matches[0].get("school_code") or ""),
+                "password": password}
+
+    def remove(self, key: str) -> dict[str, Any]:
+        with self._lock:
+            rows = self._read()
+            row = self._find(rows, key)
+            rows.remove(row)
+            self._write(rows)
+        return {"ok": True, "id": row["id"], "user": row.get("user") or ""}
+
+
+_default = Store()
+
+
+def list_accounts() -> list[dict[str, Any]]:
+    return _default.list()
+
+
+def remember_session(session: dict[str, Any], password: str | None = None) -> dict[str, Any]:
+    return _default.upsert(session, password)
+
+
+def get_session(key: str) -> dict[str, Any]:
+    return _default.get_session(key)
+
+
+def get_password(key: str) -> str | None:
+    return _default.get_password(key)
+
+
+def credentials(user: str, school_code: str = "") -> dict[str, Any] | None:
+    return _default.credentials(user, school_code)
+
+
+def remove(key: str) -> dict[str, Any]:
+    return _default.remove(key)

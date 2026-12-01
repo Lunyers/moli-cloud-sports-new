@@ -45,6 +45,7 @@ import threading
 from pathlib import Path
 from typing import Any
 
+import accounts
 import services
 import secure_store
 from services import AppError
@@ -208,6 +209,8 @@ def _clean_state(raw: Any) -> dict[str, Any]:
         "total_fail": _clamp(raw.get("total_fail"), 0, 9999, 0),
         "catchup_done": _clamp(raw.get("catchup_done"), 0, 999, 0),
         "hold_until": str(raw.get("hold_until") or ""),
+        "relogin_error": str(raw.get("relogin_error") or ""),
+        "last_relogin_at": str(raw.get("last_relogin_at") or ""),
         "remain": raw.get("remain") if isinstance(raw.get("remain"), int) else None,
         "target": raw.get("target") if isinstance(raw.get("target"), int) else None,
         "force": False,
@@ -223,7 +226,7 @@ def _normalize(raw: Any) -> dict[str, Any]:
     plan["mode"] = mode if mode in MODES else "daily"
     plan["times"] = _clean_times(raw.get("times", plan["times"]))
     plan["weekdays"] = _clean_weekdays(raw.get("weekdays", plan["weekdays"]))
-    plan["distance"] = _clamp(raw.get("distance"), 1, 4500, DEFAULT["distance"])
+    plan["distance"] = _clamp(raw.get("distance"), 1, 5000, DEFAULT["distance"])
     plan["ra_name"] = str(raw.get("ra_name") or "")[:80]
     plan["fast"] = bool(raw.get("fast", DEFAULT["fast"]))
     plan["max_per_day"] = _clamp(raw.get("max_per_day"), 1, MAX_TIMES, DEFAULT["max_per_day"])
@@ -433,8 +436,11 @@ def _next_run_label(plan: dict[str, Any], holding: bool) -> str:
     now = _now()
     day = plan["state"]["days"].get(now.strftime("%Y-%m-%d"), {})
     if _to_int(day.get("count")) >= plan["max_per_day"]:
-        nxt = now + dt.timedelta(days=1)
-        return f"{nxt.strftime('%m-%d')} {plan['times'][0]}（今天已满 {plan['max_per_day']} 次）"
+        for offset in range(1, 8):
+            probe = now + dt.timedelta(days=offset)
+            if probe.isoweekday() in plan["weekdays"]:
+                return f"{probe.strftime('%m-%d')} {plan['times'][0]}（今天已满 {plan['max_per_day']} 次）"
+        return "下周再看"
     gap_end = _parse_iso(day.get("last_at", ""))
     gap_until = (gap_end + dt.timedelta(minutes=plan["min_gap_minutes"])) if gap_end else None
     if plan["mode"] == "daily":
@@ -444,7 +450,8 @@ def _next_run_label(plan: dict[str, Any], holding: bool) -> str:
                 continue
             for hhmm in plan["times"]:
                 cand = probe.replace(hour=int(hhmm[:2]), minute=int(hhmm[3:]), second=0, microsecond=0)
-                if cand <= now or hhmm in (day.get("fired") or []):
+                fired = day.get("fired") or [] if offset == 0 else []
+                if cand <= now or hhmm in fired:
                     continue
                 if gap_until and cand < gap_until:
                     continue
@@ -535,7 +542,9 @@ def _tick() -> None:
         if not force and _hold_active(plan):
             return
         sess = dict(plan["session"] or {})
-        can_relogin = bool(plan.get("auto_relogin")) and secure_store.load() is not None
+        saved_creds = secure_store.load()
+        account_creds = accounts.credentials(sess.get("user", ""), sess.get("school_code", ""))
+        can_relogin = bool(plan.get("auto_relogin")) and (saved_creds is not None or account_creds is not None)
         if not sess.get("token") and not can_relogin:
             if not _hold_active(plan):
                 plan["state"]["last"] = {"at": _iso(), "ok": False, "mode": "",
@@ -664,12 +673,14 @@ def _token_alive(sess: dict[str, Any]) -> bool:
     if not token:
         return False
     try:
-        _call(services.api_have_yd_info(services.HaveYdInfoRequest(
-            school_code=sess.get("school_code", ""),
-            uuid=sess.get("uuid", ""),
-            device_name=sess.get("device_name", ""),
-            token=token,
-        )), timeout=90.0)
+        url = _call(services.resolve_school_url(sess.get("school_code", "")), timeout=30.0)
+        info = _call(services.get_student_info(
+            school_url=url, uuid=sess.get("uuid", ""),
+            device_name=sess.get("device_name", ""), token=token,
+        ), timeout=90.0)
+        if not isinstance(info, dict) or not (info.get("realName") or info.get("studentId")):
+            logger.info("[plan] 登录态探活未返回学生信息，按失效处理")
+            return False
         return True
     except AppError as e:
         detail = str(getattr(e, "detail", "") or e)
@@ -701,7 +712,12 @@ def _ensure_session(plan: dict[str, Any], sess: dict[str, Any]) -> dict[str, Any
     if not plan.get("auto_relogin"):
         plan.setdefault("state", {})["relogin_error"] = "登录态失效，计划里没开「自动重登」"
         return sess
-    creds = secure_store.load()
+    creds = accounts.credentials(sess.get("user", ""), sess.get("school_code", ""))
+    if creds is None:
+        legacy = secure_store.load()
+        if (legacy and legacy.get("user") == sess.get("user")
+                and str(legacy.get("school_code", "")) == str(sess.get("school_code", ""))):
+            creds = legacy
     if not creds:
         plan["state"]["relogin_error"] = (
             "登录态失效，本机没有可用的凭据：重新登录时勾上「记住密码」"
@@ -720,10 +736,11 @@ def _ensure_session(plan: dict[str, Any], sess: dict[str, Any]) -> dict[str, Any
     with _lock:
         cur = _load()
         session = dict(cur.get("session") or {})
+        accounts.remember_session(fresh)
         for key in ("token", "uuid", "device_name", "run_areas", "user", "school_code"):
             if fresh.get(key):
                 session[key] = fresh[key]
-        session["login_at"] = _iso()
+        session = _clean_session({**session, **fresh, "login_at": _iso()}) or session
         cur["session"] = session
         cur.setdefault("state", {})["relogin_error"] = ""
         cur["state"]["last_relogin_at"] = _iso()
@@ -745,7 +762,7 @@ def _execute(plan: dict[str, Any], sess: dict[str, Any], reason: str) -> None:
     ok, message = False, ""
     try:
         sess = _ensure_session(plan, sess)
-        if not sess.get("token"):
+        if plan.get("state", {}).get("relogin_error") or not sess.get("token"):
             raise AppError(
                 plan.get("state", {}).get("relogin_error")
                 or "登录态失效，请先在界面重新登录一次"

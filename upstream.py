@@ -285,7 +285,8 @@ async def login(
         for path in paths:
             url = _endpoint(school_url, path)
             content = await creat_request_async(url, data, uuid, device_name, token="")
-            token = content.get("data", {}).get("token") if isinstance(content, dict) else None
+            data = content.get("data") if isinstance(content, dict) else None
+            token = data.get("token") if isinstance(data, dict) else None
             if token:
                 _login_path_cache[school_code] = path
                 logger.info("[login] 登录端点成功: %s", path)
@@ -303,7 +304,9 @@ async def get_student_info(school_url: str, uuid: str, device_name: str, token: 
     content = await creat_request_async(url, "", uuid, device_name, token)
     if not content or content.get("code") != 200:
         return {}
-    data = content.get("data", {})
+    data = content.get("data") or {}
+    if not isinstance(data, dict):
+        return {}
     return {
         "nickName": data.get("nickName", ""),
         "sex": {1: "男", 2: "女"}.get(data.get("sex"), "未知"), # 目前没看到位置 有的话记得和我说一下
@@ -320,9 +323,13 @@ async def get_student_info(school_url: str, uuid: str, device_name: str, token: 
 async def get_home_run_info(school_url: str, uuid: str, device_name: str, token: str) -> Optional[list]:
     url = _endpoint(school_url, "/run/getHomeRunInfo")
     content = await creat_request_async(url, "", uuid, device_name, token)
-    if not content or content.get("code") == 401:
+    if not content:
         return None
-    r_data = content.get("data", {})
+    if content.get("code") == 401:
+        raise ValueError("登录态已失效，请重新登录")
+    r_data = content.get("data") or {}
+    if not isinstance(r_data, dict):
+        raise ValueError("获取跑步活动信息失败：上游 data 格式异常")
     cra_list = r_data.get("cralist", [])
     if not cra_list:
         raise ValueError(
@@ -337,7 +344,8 @@ async def get_home_run_stat(school_url: str, uuid: str, device_name: str, token:
     content = await creat_request_async(url, "", uuid, device_name, token)
     if not content or content.get("code") == 401:
         return {}
-    return content.get("data", {})
+    data = content.get("data") or {}
+    return data if isinstance(data, dict) else {}
 
 
 async def run_start(
@@ -363,7 +371,9 @@ async def run_start(
         )
         return {"id": None, "recordStartTime": None, "ip": None,
                 "warnContent": server_msg, "raId": None}
-    info = content.get("data", {})
+    info = content.get("data") or {}
+    if not isinstance(info, dict):
+        return {"id": None, "recordStartTime": None, "ip": None, "warnContent": "上游 data 格式异常", "raId": None}
     return {
         k: info.get(k)
         for k in (
@@ -398,7 +408,7 @@ async def finish(
     content = await creat_request_async(url, generate_data, uuid, device_name, token)
     if not content:
         return "finish 请求失败"
-    return content.get("msg", "未知结果")
+    return content.get("msg", "未知结果") if isinstance(content, dict) else "上游返回格式异常"
 
 
 
@@ -423,7 +433,8 @@ async def start_face_run(
     content = await creat_request_async(url, parameter, uuid, device_name, token)
     if not content or content.get("code") != 200:
         return None
-    return content.get("data", {}).get("runFaceStudentStatus")
+    data = content.get("data") or {}
+    return data.get("runFaceStudentStatus") if isinstance(data, dict) else None
 
 
 async def face_run_add_face(
@@ -453,7 +464,8 @@ async def list_xn_year_xq_by_student_id(
 ) -> list[dict]:
     url = _endpoint(school_url, "/run/listXnYearXqByStudentId")
     content = await creat_request_async(url, "", uuid, device_name, token)
-    return content.get("data", []) if content else []
+    data = content.get("data") or [] if isinstance(content, dict) else []
+    return data if isinstance(data, list) else []
 
 
 async def crs_reocord_info_list(
