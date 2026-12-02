@@ -12,6 +12,7 @@ from pathlib import Path
 
 import accounts
 import api
+import backup
 import exporter
 import face_check
 import face_profiles
@@ -431,6 +432,52 @@ class Bridge:
                 "plan": data / "plan.json",
             }.items()
         }
+
+    def choose_backup_file(self, payload=None):
+        """选择要导入的备份 zip。"""
+        try:
+            from PyQt6.QtWidgets import QFileDialog
+            start = Path(__file__).resolve().parent / "data"
+            path, _ = QFileDialog.getOpenFileName(None, "选择备份 zip", str(start), "备份文件 (*.zip)")
+            return {"path": path or ""}
+        except Exception as e:  # noqa: BLE001
+            return self._err(f"打开文件选择失败: {e}")
+
+    def inspect_backup(self, payload=None):
+        p = self._payload(payload)
+        try:
+            return backup.inspect_backup(str(p.get("path") or ""))
+        except Exception as e:  # noqa: BLE001
+            return self._err(f"读取备份失败: {e}")
+
+    def restore_backup(self, payload=None):
+        p = self._payload(payload)
+        try:
+            return backup.restore_backup(str(p.get("path") or ""), list(p.get("items") or []))
+        except Exception as e:  # noqa: BLE001
+            return self._err(f"导入备份失败: {e}")
+
+    def choose_backup_dir(self, payload=None):
+        """选择备份 zip 保存到哪个文件夹。"""
+        try:
+            from PyQt6.QtWidgets import QFileDialog
+            start = Path(__file__).resolve().parent / "data"
+            path = QFileDialog.getExistingDirectory(None, "选择备份保存文件夹", str(start))
+            return {"path": path or ""}
+        except Exception as e:  # noqa: BLE001
+            return self._err(f"打开目录选择失败: {e}")
+
+    def backup_create(self, payload=None):
+        """按勾选项打包本机数据；只读原文件，不删除、不改动。"""
+        p = self._payload(payload)
+        try:
+            return backup.create_backup(
+                out_dir=str(p.get("path") or ""),
+                items=list(p.get("items") or []),
+                extra=p.get("extra") if isinstance(p.get("extra"), dict) else {},
+            )
+        except Exception as e:  # noqa: BLE001
+            return self._err(f"备份失败: {e}")
 
     def logs_tail(self, payload=None):
         p = self._payload(payload)
