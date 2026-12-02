@@ -5,11 +5,14 @@
 > **本仓库是 fork**：[zsnmsl/moli-cloud-sports-new](https://github.com/zsnmsl/moli-cloud-sports-new)
 > 上游原始项目：[GoldenJinDev/moli-cloud-sports](https://github.com/GoldenJinDev/moli-cloud-sports)
 > 由于上游仓库作者一直鸽，索性就把这些想加的功能自己写了
-> 本仓库只维护自己的改动，不向上游提交 PR。
 
 界面基于 PyQt6 自绘，目前仅发布 Windows 端；代码中部分 UI 与工具函数借助 AI 生成，
 可能存在冗余，欢迎指出。理论上支持所有使用云运动平台的学校（学校列表取自官方公开接口），
-但未在全部学校实测，若你的学校不可用，欢迎提 Issue。
+但未在全部学校实测，若你的学校不可用/发现bug/有些新建议，欢迎提 Issue。
+
+- **若本项目对你有帮助，欢迎给个免费的star✨**
+
+**本项目完全免费，若你是花钱得到的，请直接给差评**
 
 ## 界面预览
 
@@ -585,7 +588,6 @@ All Rights Reserved.
 以本条款分发时请注意：PyQt6 的 GPLv3 与「保留所有权利」的组合在闭源分发场景下需要
 自行取得 PyQt6 商业许可。
 
-> 中间一度改用过 AGPL-3.0，现以根目录这份自定义条款为准。
 
 ## 免责声明
 
