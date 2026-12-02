@@ -205,7 +205,13 @@ def main() -> int:
         base_sha = ref["object"]["sha"]
         log(f"当前 HEAD {base_sha[:12]}")
 
-    if not commit_sha:
+    if args.skip_commit and not commit_sha:
+        # 只发 Release：拿当前 HEAD 当作"本次提交"写进说明
+        status, ref = gh("GET", f"/repos/{args.repo}/git/ref/heads/{branch}", args.token)
+        commit_sha = ref["object"]["sha"]
+        log(f"只发 Release · 当前 HEAD {commit_sha[:12]}")
+
+    if not args.skip_commit and not commit_sha:
         # ② 每个文件建 blob
         tree_items = []
         for name, p in files:

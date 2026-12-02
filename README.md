@@ -1,4 +1,4 @@
-# 茉莉 · 云运动 <sub>v1.2</sub>
+# 茉莉 · 云运动
 
 校园跑步 App「云运动」的第三方桌面客户端，由早前的「蔚园运动」演变而来。
 
@@ -30,7 +30,7 @@
 
 ## 下载安装（普通用户）
 
-1. 到 [Releases](https://github.com/zsnmsl/moli-cloud-sports-new/releases) 下载发行包 `moli-v1.2.zip`
+1. 到 [Releases](https://github.com/zsnmsl/moli-cloud-sports-new/releases) 下载最新的 `moli-*.zip`（版本号以发行页为准）
 2. 解压到任意文件夹（会生成一个 `moli` 目录和同级的 `一键运行.bat`）
 3. 双击 `一键运行.bat` —— 首次运行会自动准备运行环境（约需几分钟），完成后自动启动客户端；
    之后再双击就是直接进客户端，不再重复配置环境
@@ -41,9 +41,9 @@
 > 不写 PATH、不影响系统里已有的 Python。
 > 账号、轨迹、照片等数据仅保存在本机，删掉 `data` 文件夹即可清空。
 
-旧的 Windows 安装包暂时不走这条渠道，改用上方的发行包：
+旧的一体化 Windows 安装包已停止分发，统一用上方的发行包（解压即用）：
 
-~~1. 到 [Releases](https://github.com/zsnmsl/moli-cloud-sports-new/releases) 下载 `moli-win-Setup-v1.0.exe`~~
+~~1. 到 [Releases](https://github.com/zsnmsl/moli-cloud-sports-new/releases) 下载旧版安装包~~
 ~~2. 双击安装，可选择安装位置，勾选「创建桌面快捷方式」~~
 ~~3. 首次启动会被 Windows SmartScreen 拦截 → 点「仍要运行」~~
 ~~（程序未签名，属正常现象；如不放心可自行从源码构建）~~
@@ -129,9 +129,9 @@ client = sdk.Client.from_session_file()       # 读 data/cli_session.json
 ## 功能
 
 - 📱 桌面端手机界面（PyQt6），登录信息本机保存、重开自动登录
-- 👥 多账号：账号库、一键切换、删除，token 与密码都用 Windows DPAPI 加密（v1.2）
-- 🎭 人脸方案：多套方案各自一批照片，新建/改名/切换互不影响（v1.2）
-- 🪟 界面主题：浅色 / 深色 / 跟随系统，另有全白、全黑与圆角液态玻璃（v1.2）
+- 👥 多账号：账号库、一键切换、删除，token 与密码都用 Windows DPAPI 加密
+- 🎭 人脸方案：多套方案各自一批照片，新建/改名/切换互不影响
+- 🪟 界面主题：浅色 / 深色 / 跟随系统，另有全白、全黑与圆角液态玻璃
 - 🔐 账号、轨迹、照片等数据仅存本机，不上传第三方服务器
 - 🏃 跑步任务提交：慢速（后台执行 + 进度轮询）/ 快速（同步完成）
 - 🎛 跑步参数：配速 / 步频 / 步幅 + 拟真风格（掉速、速度浮动、圈间路径差异），设置里调，三端共用
@@ -160,6 +160,20 @@ A：先确认学校在官方接口列表中；若仍失败，请提 Issue 并附
 A：本项目不讨论、也不保证任何规避检测的能力，请自行评估使用风险。
 
 ## 更新记录
+
+### 2026-12-02 · v1.3
+
+**文档与协作规范整理**
+
+1. **Issue 模板**：新增 `.github/ISSUE_TEMPLATE/`，按 🐛 Bug 报告 / ✨ 功能建议 / ❓ 使用求助
+   三类分开填写；空白 Issue 关闭，顶部放「下载发行包 / README / Discussions」入口。
+2. **PR 模板**：`.github/PULL_REQUEST_TEMPLATE.md` 加了自测项与数据安全确认（不要把 token、
+   账号、人脸照片带进提交）。
+3. **界面预览更新**：截图换成当前版本（首页的任务进度与自动计划、设置页的多账号与人脸方案），
+   示例数据已打码（姓名 / 学号 / 学校 / 设备名均为虚构）。
+4. **README 调整**：正文不再写版本号（以 Releases 页为准），版本号只保留在更新记录里；
+   新增「反馈与贡献」章节，说明三类 Issue 分别该填什么。
+5. **合并 PR #4**：记录列表补读不合格原因、切账号优先用本机加密密码重登、首页账号与人脸方案选择器。
 
 ### 2026-12-01 · v1.2
 
@@ -517,7 +531,7 @@ static/index.html  UI 页面（QWebEngineView 承载，bridge.py 负责 JS ↔ P
 客户端退出即停止计时。「立即跑一次」不受时刻、浮动与冷却限制，但仍受“不能并发”约束。
 
 
-## 多账号与人脸方案（v1.2，贡献者 Lunyers）
+## 多账号与人脸方案（贡献者 Lunyers）
 
 这部分来自社区 PR [#1](https://github.com/zsnmsl/moli-cloud-sports-new/pull/1)（作者 [Lunyers](https://github.com/Lunyers)），
 已合并进主线并保留下来。
