@@ -16,11 +16,16 @@
 
 ## 界面预览
 
-软件 UI 界面效果如下：
+软件 UI 界面效果如下（截图里的姓名、学号、学校、设备名都是**虚构示例**，已打码）：
 
 <p align="center">
-  <img src="image/ui1.png" width="45%">
-  <img src="image/ui2.png" width="45%">
+  <img src="image/ui1.png" width="45%" alt="首页：任务进度、自动计划、跑步提交">
+  <img src="image/ui2.png" width="45%" alt="设置：多账号管理、人脸方案">
+</p>
+<p align="center">
+  <sub>首页 · 任务进度 / 自动计划（含时间浮动）/ 提交入口</sub>
+  &nbsp;&nbsp;|&nbsp;&nbsp;
+  <sub>设置 · 多账号管理 / 人脸方案</sub>
 </p>
 
 ## 下载安装（普通用户）
