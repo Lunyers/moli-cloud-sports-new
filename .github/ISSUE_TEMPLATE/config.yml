@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 📦 下载发行包
+    url: https://github.com/zsnmsl/moli-cloud-sports-new/releases
+    about: 先确认你用的是最新版本；旧版本的已知问题可能已经修好
+  - name: 📖 使用说明与常见问题
+    url: https://github.com/zsnmsl/moli-cloud-sports-new#readme
+    about: 安装、登录、跑区绘制、自动跑步计划、多账号与人脸方案都写在 README 里
+  - name: 💬 讨论区（非报错类提问）
+    url: https://github.com/zsnmsl/moli-cloud-sports-new/discussions
+    about: 使用心得、想法交流请走讨论区，Issue 用来跟踪具体问题

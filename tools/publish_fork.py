@@ -47,7 +47,7 @@ INCLUDE_FILES = [
     "takeover.py", "track_gen.py", "upstream.py", "requirements.txt",
     "README.md", "LICENSE", "一键运行.bat", ".gitignore",
 ]
-INCLUDE_DIRS = ["static", "tools"]
+INCLUDE_DIRS = ["static", "tools", ".github"]
 # 不提交的东西（保险起见再挡一层）
 SKIP_DIRS = {".git", "__pycache__", "data", "logs", ".venv", "dist", ".tmp", "python-3.11.9"}
 

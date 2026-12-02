@@ -556,6 +556,20 @@ static/index.html  UI 页面（QWebEngineView 承载，bridge.py 负责 JS ↔ P
 
 欢迎 PR 与 Issue。
 
+## 反馈与贡献
+
+提 Issue 时会让你先选类型，选对类型能少来回问几轮：
+
+| 类型 | 什么时候用 | 需要带的信息 |
+| --- | --- | --- |
+| 🐛 **Bug 报告** | 报错、闪退、功能不对 | 版本号、运行方式、复现步骤、`logs/app.log` 末尾（先删掉 token / 学号） |
+| ✨ **功能建议** | 想要的新功能、想改的交互 | 要解决的问题、使用场景、现在怎么绕过去 |
+| ❓ **使用求助** | 装不上、登不上、学校接口不对、不会配 | 卡在哪一步、学校名称（不写学号）、版本号 |
+
+- 非报错类的交流请走 [Discussions](https://github.com/zsnmsl/moli-cloud-sports-new/discussions)；
+- 提 PR 前请先看 `.github/PULL_REQUEST_TEMPLATE.md` 里的清单（自测项、数据安全项）；
+- 日志、截图贴进来之前，请务必把 **token、学号、姓名、设备 ID、人脸照片** 打码或删掉。
+
 ## 相关项目
 
 - [Zirconium233/yunForNewVersion](https://github.com/Zirconium233/yunForNewVersion) —— 同类开源项目，思路相近、实现不同，推荐一看。
